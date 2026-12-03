@@ -221,7 +221,7 @@ class MarkerTests(unittest.TestCase):
         self.assertIn('model = "gpt-6-luna"', explorer)
         self.assertIn('model = "gpt-6-luna"', investigator)
         self.assertIn('model = "gpt-6-luna"', executor)
-        self.assertIn('model = "gpt-6.1-sol"', senior)
+        self.assertIn('model = "gpt-6.2-sol"', senior)
         self.assertIn('model = "gpt-6-luna"', tester)
         self.assertIn('model = "gpt-6-luna"', archivist)
 
@@ -523,8 +523,8 @@ class PlatformSettingsTests(unittest.TestCase):
             tomllib.loads(rendered)["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
             },
         )
@@ -553,8 +553,8 @@ class PlatformSettingsTests(unittest.TestCase):
             tomllib.loads(rendered)["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
                 "keep_legacy": "keep",
             },
@@ -608,7 +608,7 @@ class PlatformSettingsTests(unittest.TestCase):
             'keep_feature = "keep"\n\n'
             "[features.multi_agent_v2]\n"
             "enabled = true\n"
-            "min_wait_timeout_ms = 300000\n"
+            "min_wait_timeout_ms = 900000\n"
             "default_wait_timeout_ms = 600000\n"
             "max_wait_timeout_ms = 1800000\n"
             'keep_legacy = "keep"\n'
@@ -929,8 +929,8 @@ class LifecycleIntegrationTests(unittest.TestCase):
             ["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
             },
         )
@@ -1201,7 +1201,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
         config = self.runtime.config_toml.read_text(encoding="utf-8")
         self.runtime.config_toml.write_text(
             config.replace(
-                "min_wait_timeout_ms = 300000",
+                "min_wait_timeout_ms = 900000",
                 'min_wait_timeout_ms = 1000\nkeep_user = "yes"',
             ),
             encoding="utf-8",
@@ -1238,8 +1238,8 @@ class LifecycleIntegrationTests(unittest.TestCase):
         v2_settings = tomllib.loads(self.runtime.config_toml.read_text(encoding="utf-8"))[
             "features"
         ]["multi_agent_v2"]
-        self.assertEqual(v2_settings["min_wait_timeout_ms"], 300000)
-        self.assertEqual(v2_settings["default_wait_timeout_ms"], 300000)
+        self.assertEqual(v2_settings["min_wait_timeout_ms"], 900000)
+        self.assertEqual(v2_settings["default_wait_timeout_ms"], 1200000)
         self.assertEqual(v2_settings["max_wait_timeout_ms"], 1800000)
         self.assertEqual(v2_settings["keep_user"], "yes")
         installed_skill = self.runtime.skills / "deployment-token-report"

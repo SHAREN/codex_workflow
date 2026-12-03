@@ -26,6 +26,7 @@ BUILTIN_WORKERS = frozenset(
     {
         "default_executor",
         "senior_executor",
+        "terra_executor",
         "tester",
         "archivist",
         "explorer",
@@ -115,6 +116,10 @@ class PackageLayout:
         if not allow_legacy:
             required = [
                 "runtime/workflow.py",
+                "runtime/watchdog.py",
+                "runtime/orchestration.py",
+                "runtime/startup.py",
+                "watchdog.md",
                 "heavy_route.md",
                 "medium_route.md",
                 "archivist.md",

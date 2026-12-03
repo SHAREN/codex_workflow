@@ -25,6 +25,7 @@ rollouts only when the package genuinely requires that capability.
 | Explorer | A read-only worker mapping a bounded project-context task and returning evidence and gaps. |
 | Investigator | A read-only worker researching a bounded fault or solution problem. Each can propose options; the main makes every project decision. |
 | Default Executor | A Luna production worker owning local discovery, implementation, self-check, deployment operations, and ordinary repair inside one bounded package. |
+| Terra Executor | The optional intermediate worker for one difficult bounded repair after evidenced Luna failure. See `watchdog.md` for admission rules. |
 | Senior Executor | The one optional Sol worker for an exceptionally difficult mathematical, logical, architectural, or cross-cutting package. |
 | Tester | An independent verifier owning the assigned verification, test assets, and suitable test execution, but not production repair. |
 | Archivist | The required substantive-deployment closure worker defined by `~/.codex/codex_workflow/archivist.md`. It owns concise assigned documentation outside the main-owned deployment-state documents, read-only Git reporting, and the closing Deployment Token Report. |
@@ -122,7 +123,7 @@ the deployment, followed by the capsule for that role:
 | --- | --- |
 | Explorer | **Exploration ID**; **Exploration Context**; **Exploration Task + Goal**; **Main-Agent Exploration Guidance** |
 | Investigator | **Problem ID**; **Solution Context**; **Solution Search Task + Goal**; **Main-Agent Solution Guidance** |
-| Default or Senior Executor | **Implementation Context + Ownership**; **Implementation Task + Goal**; **Main-Agent Implementation Guidance** |
+| Default, Terra or Senior Executor | **Implementation Context + Ownership**; **Implementation Task + Goal**; **Main-Agent Implementation Guidance** |
 | Tester | **Verification Context**; **Verification Goal**; **Main-Agent Verification Guidance** |
 | Archivist | **Documentation Context + Audience**; **Documentation Task + Goal**; **Main-Agent Documentation Guidance** |
 
@@ -190,8 +191,8 @@ blocker.
   overlapping mutations, uncertainty, or risk.
 - Do not poll workers, request status-only updates, inspect activity files, or
   repeatedly ask for already available evidence. Use lifecycle events and
-  appropriately long waits. Use `list_agents` only to resolve genuine
-  terminal-state uncertainty.
+  long native waits (20 minutes by default) and `watchdog.md` for quiet dispatch,
+  evidence reuse and premium admission. Use `list_agents` only for genuine terminal-state uncertainty.
 - Leave routine checks, large output, command selection, and initial failure
   diagnosis with the responsible worker. Return failed or ambiguous operational
   evidence to it instead of starting a main-agent diagnostic loop.

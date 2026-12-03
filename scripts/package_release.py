@@ -33,6 +33,7 @@ BUILTIN_WORKERS = frozenset(
     {
         "default_executor",
         "senior_executor",
+        "terra_executor",
         "tester",
         "archivist",
         "explorer",

@@ -4,6 +4,8 @@
 
 ![Workflow illustration](illustration.png)
 
+SHAREN development fork of [the original Codex Workflow](https://github.com/viettran-edgeAI/codex_workflow). The optional observer is read-only; automatic external wake is not yet validated. See [the fork design and safety boundaries](codex_workflow/watchdog.md).
+
 Built for token-efficient agent orchestration, with swarm execution, persistent context support, and compact knowledge handoffs between agents. `agent_docs/` provides durable project memory for goals, architecture, decisions, progress, and session handoffs.
 
 > ⭐ For lightweight tasks, it won’t overdo things. Light route is default.
@@ -14,7 +16,7 @@ Built for token-efficient agent orchestration, with swarm execution, persistent 
 Change permision to `approve for me` or `full access`.
 ▶️ Send:
 ```text
-Download and extract the latest `codex_workflow-<version>.zip` asset from https://github.com/viettran-edgeAI/codex_workflow/releases. Verify it against `SHA256SUMS`, then read the bundled `codex_workflow/operate/bootstrap.md` and follow it to complete the initial installation.
+Download and extract the latest `codex_workflow-<version>.zip` asset from https://github.com/SHAREN/codex_workflow/releases. Verify it against `SHA256SUMS`, then read the bundled `codex_workflow/operate/bootstrap.md` and follow it to complete the initial installation.
 ```
 > ⭐ Recommended: use 5.6 Luna xhigh for installation. 
 

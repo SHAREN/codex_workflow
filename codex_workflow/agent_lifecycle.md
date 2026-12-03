@@ -39,7 +39,10 @@ agents including the main (2026-10-21), leaving at most three worker turns.
 1. Keep a compact working queue of Task IDs, role, ownership, dependencies,
    worker identity, and state. Use retained context, not a new durable ledger.
 2. Dispatch ready, independent tasks together up to available capacity. Wait
-   for their reports using lifecycle events or an appropriate wait. Save each
+   for their reports using lifecycle events or a 1200000 ms native wait (use
+   the nearest supported bound on other hosts). Do not ask for routine updates.
+   On an empty timeout, repeat the wait without a state query or model-driven
+   diagnostic loop. Use watchdog.md for optional read-only observation. Save each
    compact report and its evidence references before releasing the worker.
 3. Reuse an idle worker only for compatible work in the same role. Send a full
    capsule with a new Task ID for a new package; a continuation keeps its Task

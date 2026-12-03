@@ -32,8 +32,8 @@ runtime recognizes that historical layout and migrates it transactionally.
 For a newer release, let the script replace installed routes, worker TOMLs, and
 workflow-owned skills with the incoming release's fixed definitions. Expect it
 to set the workflow-owned `[features.multi_agent_v2]` values in
-`~/.codex/config.toml` to `enabled = true`, `min_wait_timeout_ms = 300000`,
-`default_wait_timeout_ms = 300000`, and `max_wait_timeout_ms = 1800000`.
+`~/.codex/config.toml` to `enabled = true`, `min_wait_timeout_ms = 900000`,
+`default_wait_timeout_ms = 1200000`, and `max_wait_timeout_ms = 1800000`.
 Expect it to preserve unrelated Codex settings and skills, project documents,
 native project instructions, and source backups. For a project still using an
 older workflow wrapper, expect the script to validate its managed region

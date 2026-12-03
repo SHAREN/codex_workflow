@@ -29,7 +29,7 @@ resource ignore rule without creating, wrapping, or changing a native project
 project instructions in the same compensating transaction.
 The generated `~/.codex/config.toml` enables multi-agent tools and writes
 `[features.multi_agent_v2]` with `enabled = true`,
-`min_wait_timeout_ms = 300000`, `default_wait_timeout_ms = 300000`, and
+`min_wait_timeout_ms = 900000`, `default_wait_timeout_ms = 1200000`, and
 `max_wait_timeout_ms = 1800000` while preserving unrelated settings.
 Concurrency settings under `[agents]` remain user-owned; the workflow does not
 generate, raise, or remove them. Session limits still govern worker scheduling.
