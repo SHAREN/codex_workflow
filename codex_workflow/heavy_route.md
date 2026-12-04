@@ -189,10 +189,9 @@ blocker.
 - Launch independent non-overlapping implementation packages together when
   dependencies allow. Preserve sequential ordering for dependencies,
   overlapping mutations, uncertainty, or risk.
-- Do not poll workers, request status-only updates, inspect activity files, or
-  repeatedly ask for already available evidence. Use lifecycle events and
-  long native waits (20 minutes by default) and `watchdog.md` for quiet dispatch,
-  evidence reuse and premium admission. Use `list_agents` only for genuine terminal-state uncertainty.
+- Do not poll workers or request routine updates. Use native waits (20 minutes
+  by default), never repeated sleep calls. Apply `watchdog.md` reconciliation
+  after every empty timeout, plus evidence reuse, bounded repair and closure.
 - Leave routine checks, large output, command selection, and initial failure
   diagnosis with the responsible worker. Return failed or ambiguous operational
   evidence to it instead of starting a main-agent diagnostic loop.

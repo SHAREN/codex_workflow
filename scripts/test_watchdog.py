@@ -181,6 +181,86 @@ class WatchdogTests(unittest.TestCase):
         with self.assertRaises(ObservationError):
             self.observe([W1, W1])
 
+    def test_snapshot_drains_bounded_initial_prefix(self):
+        write_rows(self.log, [meta(), event("task_started"),
+                             row("ignored", {"padding": "x"*4096}),
+                             event("task_complete")])
+        with patch("runtime.watchdog.MAX_BATCH", 32):
+            result = self.observe(timeout=0)
+        self.assertTrue(result["complete_snapshot"])
+        self.assertEqual(result["recovery_action"], "collect_terminal_reports")
+
+    def test_incomplete_snapshot_and_missing_worker_never_claim_success(self):
+        write_rows(self.log, [meta(), event("task_started"), event("task_complete")])
+        missing = self.observe([W1+":"+T1, W2+":"+T2], mode="any")
+        self.assertFalse(missing["complete_snapshot"])
+        self.assertEqual(missing["recovery_action"], "reconcile_native_state")
+        with self.log.open("ab") as f:
+            f.write(b'{"partial":')
+        partial = self.observe()
+        self.assertFalse(partial["complete_snapshot"])
+        self.assertEqual(partial["recovery_action"], "reconcile_native_state")
+        self.assertNotEqual(partial["outcome"], "completed")
+
+    def test_duplicate_records_do_not_inflate_progress(self):
+        w = self.state()
+        token = row("token_usage_record", {"turn_id":T1, "response_id":"r1"})
+        w.apply(token)
+        w.apply(token)
+        w.apply(command(1, 0))
+        w.apply(command(1, 0))
+        report = w.report(BASE+1, 900, 3)
+        self.assertEqual(report["model_responses"], 1)
+        self.assertEqual(report["commands"], 1)
+        self.assertEqual(report["observed_events"], 2)
+
+    def test_unrelated_success_does_not_hide_repeated_failure(self):
+        w = self.state()
+        for i in range(3):
+            w.apply(command(i))
+            ok = command(100+i, 0)
+            ok["payload"]["item"]["command"] = ["different", "read"]
+            w.apply(ok)
+        self.assertEqual(w.report(BASE+1, 900, 3)["signal"], "repeated_failure_review")
+
+    def test_budget_is_advisory_for_active_worker(self):
+        w = self.state()
+        for i in range(120):
+            w.apply(row("token_usage_record", {"turn_id":T1, "response_id":str(i)}))
+        r = w.report(BASE+1, 900, 3)
+        self.assertTrue(r["budget_review_due"])
+        self.assertEqual(r["budget_checkpoint"], 1)
+        self.assertIsNone(r["signal"])
+        self.assertEqual(r["status"], "active")
+
+    def test_checkpoint_repeated_empty_wait_and_real_progress(self):
+        write_rows(self.log, [meta(), event("task_started")])
+        first = self.observe()
+        self.assertEqual(first["recovery_action"], "compare_progress_then_native_wait")
+        second = self.observe(previous=first["progress_checkpoint"])
+        third = self.observe(previous=second["progress_checkpoint"])
+        self.assertEqual(third["recovery_action"], "review_no_progress")
+        write_rows(self.log, [command(4, 0)], True)
+        progressed = self.observe(previous=third["progress_checkpoint"])
+        self.assertEqual(progressed["progress_checkpoint"][W1]["unchanged_intervals"], 0)
+        self.assertEqual(progressed["recovery_action"], "compare_progress_then_native_wait")
+
+    def test_checkpoint_regression_fails_closed(self):
+        write_rows(self.log, [meta(), event("task_started")])
+        prior = self.observe()["progress_checkpoint"]
+        prior[W1]["commands"] = 100
+        with self.assertRaises(ObservationError):
+            self.observe(previous=prior)
+
+    def test_known_running_command_is_not_no_progress_blocker(self):
+        write_rows(self.log, [meta(), event("task_started"),
+                             command(1, kind="item_started")])
+        first = self.observe()
+        second = self.observe(previous=first["progress_checkpoint"])
+        third = self.observe(previous=second["progress_checkpoint"])
+        self.assertEqual(third["recovery_action"], "compare_progress_then_native_wait")
+        self.assertEqual(third["workers"][0]["running_commands_observed"], 1)
+
     def test_feature_probe_does_not_claim_verified_wake(self):
         fake = Mock(returncode=0, stdout="multi_agent stable true\nwake_on_agent_messages under development false\n")
         with patch("runtime.watchdog.subprocess.run", return_value=fake) as run:

@@ -18,6 +18,9 @@ MAX_LINE = 16 * 1024 * 1024
 MAX_INITIAL = 128 * 1024 * 1024
 MAX_BATCH = 32 * 1024 * 1024
 MAX_COMMANDS = 1024
+MAX_RESPONSE_IDS = 8192
+BUDGET_RESPONSES = 120
+BUDGET_SECONDS = 3600
 
 
 class ObservationError(ValueError):
@@ -56,6 +59,9 @@ class Worker:
     failed_commands: int = 0
     metadata_seen: bool = False
     observed: int = 0
+    responses: int = 0
+    response_ids: set = dataclasses.field(default_factory=set)
+    completed_ids: set = dataclasses.field(default_factory=set)
     terminal_at: float | None = None
     error_count: int = 0
     uncertainty: bool = False
@@ -102,6 +108,15 @@ class Worker:
                     self.model = model
             return
         if kind == "token_usage_record" and turn == self.turn:
+            response_id = p.get("response_id")
+            if isinstance(response_id, str):
+                if response_id in self.response_ids:
+                    return
+                if len(self.response_ids) >= MAX_RESPONSE_IDS:
+                    self.uncertainty = True
+                    return
+                self.response_ids.add(response_id)
+            self.responses += 1
             self.last_activity = max(self.last_activity or ts, ts)
             self.observed += 1
             return
@@ -124,6 +139,13 @@ class Worker:
             return
         typ = item.get("type")
         item_id = item.get("id")
+        if event == "item_completed" and isinstance(item_id, str):
+            if item_id in self.completed_ids:
+                return
+            if len(self.completed_ids) >= MAX_RESPONSE_IDS:
+                self.uncertainty = True
+                return
+            self.completed_ids.add(item_id)
         if typ == "CommandExecution" and isinstance(item_id, str):
             if event == "item_started":
                 if len(self.running) >= MAX_COMMANDS:
@@ -135,16 +157,17 @@ class Worker:
                 self.commands += 1
                 code = item.get("exit_code")
                 cmd = item.get("command")
+                # Hash commands and cwd in RAM only; never export command text/hash.
+                key = (hashlib.sha256(json.dumps([cmd, item.get("cwd")],
+                       ensure_ascii=False).encode("utf-8")).digest()
+                       if isinstance(cmd, (list, str)) else None)
                 if isinstance(code, int) and not isinstance(code, bool) and code != 0:
                     self.failed_commands += 1
-                    # Hash commands and cwd in RAM only; never export command text/hash.
-                    if isinstance(cmd, (list, str)):
-                        key = hashlib.sha256(json.dumps([cmd, item.get("cwd")],
-                            ensure_ascii=False).encode("utf-8")).digest()
-                        if key in self.failures or len(self.failures) < MAX_COMMANDS:
-                            self.failures[key] += 1
-                elif code == 0:
-                    self.failures.clear()
+                    if key is not None and (key in self.failures or len(self.failures) < MAX_COMMANDS):
+                        self.failures[key] += 1
+                elif code == 0 and key is not None:
+                    # An unrelated successful read does not fix a failed build.
+                    self.failures.pop(key, None)
         if event == "item_completed" and typ == "FileChange" and item.get("status") == "completed":
             self.failures.clear()
         if typ in ("CommandExecution", "FileChange", "McpToolCall", "SubAgentActivity", "AgentMessage"):
@@ -164,8 +187,18 @@ class Worker:
                 signal = "repeated_failure_review"
             elif idle is not None and idle >= stale_after and not self.running:
                 signal = "inactivity_review"
+        elapsed = max(0, int((self.terminal_at or now) - self.started)) if self.started is not None else None
+        budget_due = self.status == "active" and (self.responses >= BUDGET_RESPONSES or
+                      (elapsed is not None and elapsed >= BUDGET_SECONDS))
+        # Budget is advisory, not a reason to interrupt a productive worker.
+        checkpoint = max(self.responses // BUDGET_RESPONSES, (elapsed or 0) // BUDGET_SECONDS)
         return {"worker": self.thread, "turn": self.turn, "status": self.status,
-                "model": self.model, "idle_seconds": idle, "commands": self.commands,
+                "model": self.model, "idle_seconds": idle, "elapsed_seconds": elapsed,
+                "last_activity_utc": (dt.datetime.fromtimestamp(self.last_activity, dt.timezone.utc).isoformat()
+                                      if self.last_activity is not None else None),
+                "observed_events": self.observed, "model_responses": self.responses,
+                "budget_review_due": budget_due, "budget_checkpoint": checkpoint,
+                "commands": self.commands,
                 "failed_commands": self.failed_commands, "repeated_failures": repeat,
                 "running_commands_observed": len(self.running),
                 "nonterminal_errors": self.error_count, "signal": signal,
@@ -180,7 +213,7 @@ class Tail:
         self.offset = 0
         self.identity = None
 
-    def poll(self):
+    def poll(self, *, max_bytes=MAX_BATCH):
         st = self.path.stat()
         key = (st.st_dev, st.st_ino)
         if self.identity is None:
@@ -192,7 +225,7 @@ class Tail:
         consumed = 0
         with self.path.open("rb") as f:
             f.seek(self.offset)
-            while consumed < MAX_BATCH:
+            while consumed < max_bytes and self.offset < st.st_size:
                 raw = f.readline(MAX_LINE + 1)
                 if not raw:
                     break
@@ -209,6 +242,7 @@ class Tail:
                     raise ObservationError("invalid or incompatible log record") from exc
                 self.offset = f.tell()
                 consumed += len(raw)
+        # A writer can append during the scan; only claim the captured prefix.
         return self.offset >= st.st_size
 
 
@@ -234,8 +268,54 @@ def decide(reports, mode):
     return None
 
 
+def progress_checkpoint(reports, previous, stale_after, fully_read):
+    """Compare only matching observed turns; never count missing evidence as progress."""
+    previous = previous or {}
+    if not isinstance(previous, dict) or len(previous) > 32:
+        raise ObservationError("invalid previous checkpoint")
+    checkpoint = {}
+    for r in reports:
+        if r["status"] != "active" or not fully_read or r["signal"] == "observation_uncertain":
+            continue
+        key = r["worker"]
+        current = {"turn": r["turn"], "observed_events": r["observed_events"],
+                   "model_responses": r["model_responses"], "commands": r["commands"],
+                   "last_activity_utc": r["last_activity_utc"], "unchanged_intervals": 0}
+        prior = previous.get(key)
+        if isinstance(prior, dict) and prior.get("turn") == r["turn"]:
+            counts = ("observed_events", "model_responses", "commands")
+            if any(type(prior.get(k)) is not int or prior[k] < 0 or prior[k] > current[k] for k in counts):
+                raise ObservationError("checkpoint counters regressed or invalid")
+            old_intervals = prior.get("unchanged_intervals", 0)
+            if type(old_intervals) is not int or not 0 <= old_intervals <= 1000000:
+                raise ObservationError("invalid interval count")
+            if all(prior[k] == current[k] for k in counts) and prior.get("last_activity_utc") == current["last_activity_utc"]:
+                current["unchanged_intervals"] = min(old_intervals + 1, 1000000)
+        elif r["idle_seconds"] is not None and r["idle_seconds"] >= stale_after:
+            current["unchanged_intervals"] = 1
+        checkpoint[key] = current
+    return checkpoint
+
+
+def recovery_action(reports, fully_read, checkpoint=None):
+    """Advisory action for a single timeout checkpoint, never a native mutation."""
+    if not fully_read or any(r["status"] == "not_observed" or
+                             r["signal"] == "observation_uncertain" for r in reports):
+        return "reconcile_native_state"
+    if any(r["status"] in ("completed", "aborted") for r in reports):
+        return "collect_terminal_reports"
+    if any(r["signal"] for r in reports):
+        return "review_blocker"
+    if any((checkpoint or {}).get(r["worker"], {}).get("unchanged_intervals", 0) >= 2
+           and not r["running_commands_observed"] for r in reports):
+        return "review_no_progress"
+    if any(r["budget_review_due"] for r in reports):
+        return "review_budget_checkpoint"
+    return "compare_progress_then_native_wait"
+
+
 def observe(sessions, parent, specs, since, *, timeout=1200, interval=30,
-            stale_after=900, repeat_threshold=3, mode="all"):
+            stale_after=900, repeat_threshold=3, mode="all", previous=None):
     parent = ident(parent)
     workers = {}
     for spec in specs:
@@ -258,12 +338,20 @@ def observe(sessions, parent, specs, since, *, timeout=1200, interval=30,
                 if path is not None:
                     tails[thread] = Tail(path, worker)
             if thread in tails:
-                fully_read = tails[thread].poll() and fully_read
+                # A zero-timeout snapshot must drain the bounded initial prefix,
+                # not silently stop at the incremental 32 MiB poll limit.
+                fully_read = tails[thread].poll(max_bytes=MAX_INITIAL if timeout == 0 else MAX_BATCH) and fully_read
+            else:
+                fully_read = False
         reports = [w.report(time.time(), stale_after, repeat_threshold) for w in workers.values()]
         outcome = decide(reports, mode) if fully_read else None
         if outcome or time.monotonic() >= deadline:
-            return {"schema": 1, "parent": parent,
+            checkpoint = progress_checkpoint(reports, previous, stale_after, fully_read)
+            return {"schema": 2, "parent": parent,
                     "outcome": outcome or "timeout", "workers": reports,
+                    "complete_snapshot": fully_read,
+                    "recovery_action": recovery_action(reports, fully_read, checkpoint),
+                    "progress_checkpoint": checkpoint,
                     "authoritative": False, "native_confirmation_required": True}
         time.sleep(min(interval, max(0, deadline - time.monotonic())))
 
@@ -298,6 +386,7 @@ def main():
     watch.add_argument("--stale-after", type=int, default=900)
     watch.add_argument("--repeat-threshold", type=int, default=3)
     watch.add_argument("--mode", choices=("all", "any"), default="all")
+    watch.add_argument("--previous-checkpoint", help="Compact progress_checkpoint JSON from previous empty wait")
     args = parser.parse_args()
     try:
         if args.action == "probe":
@@ -306,14 +395,18 @@ def main():
             if not (0.1 <= args.interval <= 60 and 60 <= args.stale_after <= 86400
                     and 2 <= args.repeat_threshold <= 20):
                 raise ObservationError("observation bounds invalid")
+            if args.previous_checkpoint and len(args.previous_checkpoint) > 32768:
+                raise ObservationError("previous checkpoint too large")
+            previous = json.loads(args.previous_checkpoint) if args.previous_checkpoint else None
             result = observe(args.sessions, args.parent, args.worker, timestamp(args.since),
                              timeout=args.timeout, interval=args.interval,
                              stale_after=args.stale_after, repeat_threshold=args.repeat_threshold,
-                             mode=args.mode)
+                             mode=args.mode, previous=previous)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ObservationError, OSError, ValueError, subprocess.SubprocessError):
-        print(json.dumps({"schema": 1, "outcome": "observer_unavailable",
+        print(json.dumps({"schema": 2, "outcome": "observer_unavailable",
+                          "complete_snapshot": False, "recovery_action": "reconcile_native_state",
                           "native_confirmation_required": True, "delivery_mode": "native_wait"}))
         return 2
 

@@ -35,10 +35,21 @@ introduces material security or migration risk, or leaves an external blocker
 you cannot resolve inside the capsule.
 
 Send no routine status messages; return the final evidence-linked report.
-After two distinct evidence-led focused attempts on the same material defect
-without progress, return the failure evidence, attempts, changed files, next
-hypothesis and acceptance gate. Ordinary tooling errors, missing inputs,
-network issues, builds and elapsed time alone are not capability failures.
+Keep a compact per-defect attempt ledger in working context across follow-ups
+and compaction: hypothesis, change, test, outcome and remaining acceptance gate.
+After two distinct evidence-led repairs of the same material defect without
+meaningful progress, stop that repair and return the evidence, changed files,
+next hypothesis and gate. A different command or restarted turn is not a new
+hypothesis. Ordinary tooling errors, missing inputs, network issues, builds
+and elapsed time alone are not capability failures; do not retry an unchanged
+external failure. Resolve within scope or return the concrete blocker.
+At a long-package checkpoint (roughly 60 minutes or 120 model responses if
+known), compare evidence against the acceptance gate. Continue if there is
+material progress; otherwise return a bounded blocker for main-owned review.
+Do not manufacture status traffic, artificial sleeps or repeated diagnostics.
+Reuse startup evidence from the capsule; refresh only affected facts and
+mandatory gates. Batch independent checks; do not repeat successful checks
+without a changed input, relevant uncertainty or required fresh gate.
 
 If new evidence invalidates a main-owned decision or blocks the assignment,
 stop and return that evidence to the main.

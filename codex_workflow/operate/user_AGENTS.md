@@ -1,5 +1,5 @@
 <!-- codex-workflow-user-id: viettran-edgeAI/codex_workflow -->
-<!-- codex-workflow-version: 1.2.4-sharen.1 -->
+<!-- codex-workflow-version: 1.2.4-sharen.2 -->
 <!-- codex-workflow-user-managed-start -->
 # AGENTS.md
 
@@ -32,9 +32,10 @@ operations. Keep dependencies and overlapping mutations sequential. In Medium
 or Heavy, dispatch independent workers within session capacity; queue overflow
 and release or reuse workers under the route's `agent_lifecycle.md` rules.
 Collect the relevant report set across waves and synthesize once. In Heavy,
-read `~/.codex/codex_workflow/watchdog.md` before dispatch; keep routine
-coordination quiet and honor the host's supported native wait. Reuse scoped
-startup evidence, without skipping required fresh checks.
+read `~/.codex/codex_workflow/watchdog.md` before dispatch; use native waits,
+not model-driven sleep loops. Reconcile once after each empty timeout; never
+wait on terminal or unstarted work. Reuse scoped startup evidence and verify
+all outstanding Task IDs before closure without skipping required fresh gates.
 Workers return compact evidence-linked reports
 through their parent-child result channel; Explorer owns bounded context
 discovery.
