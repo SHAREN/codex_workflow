@@ -49,6 +49,33 @@ removes workflow-owned Codex settings and worker files, and cleans the dedicated
 runtime directory. A legacy wrapped project entry is first restored to ordinary
 project instructions. `agent_docs/` and unrelated user-level content remain.
 
+## External merge task runtime
+
+`runtime/merge_tasks.py` is an opt-in deterministic adapter; it uses the
+authenticated GitHub CLI and an explicit SQLite database outside the project.
+The CLI never posts comments, merges, deploys or starts Codex threads.
+
+Example (replace placeholders with the owning task's actual values):
+
+```bash
+python3 codex_workflow/runtime/workflow.py merge-task --db /path/to/tasks.sqlite bind --task TASK --repo OWNER/REPO --pr NUMBER --head SHA --goal merged
+python3 codex_workflow/runtime/workflow.py merge-task --db /path/to/tasks.sqlite poll --task TASK
+python3 codex_workflow/runtime/workflow.py merge-task --db /path/to/tasks.sqlite pending --task TASK
+python3 codex_workflow/runtime/workflow.py merge-task --db /path/to/tasks.sqlite ack --task TASK --event EVENT_ID
+```
+
+The optional `poll --queue-db PATH` consumes the current-head snapshot from
+a compatible Mergify observer, not arbitrary comment prose. The runtime
+checks GitHub's exact PR identity, SHA and trusted check-app identities.
+Rebinding a changed head requires the explicit `bind --replace-head` option.
+Routine waiting emits no actionable event; transitions are durable and
+unacknowledged events can be read after restart. An old poll cannot overwrite
+a newer recorded observation. A GitHub-attested Mergify merge completes a
+merge goal; deployment and verification goals remain at
+`RELEASE_REVIEW_REQUIRED` until the owning project's independent acceptance.
+The host owns scheduling and any approved agent invocation. This runtime
+does not install a daemon or start agent turns implicitly.
+
 ## Upgrade contract
 
 1. The installed launcher selects and safely acquires the incoming release.
