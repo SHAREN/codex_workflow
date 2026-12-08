@@ -1,0 +1,21 @@
+name: PR verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Workflow runtime tests
+        run: python -B scripts/test_workflow_runtime.py -v
+      - name: Deployment token report tests
+        run: python -B scripts/test_deployment_token_report.py -v
+      - name: Validate workflow package
+        run: python -B codex_workflow/runtime/workflow.py validate --package-root codex_workflow --json
