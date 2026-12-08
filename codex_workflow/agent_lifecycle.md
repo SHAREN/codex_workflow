@@ -70,6 +70,23 @@ If repair is needed after closing the Executor, recreate the same role
 with its task capsule, current state, and failure evidence; do the same for a
 closed Tester on recheck. Worker identity retention must not block progress.
 
+## External merge and release waits
+
+For a project with an enabled Mergify integration, bind only the owning task's
+reviewed PR and exact head to the runtime's `merge-task` command.
+Bind the repository's exact required GitHub Actions checks with repeatable
+`--required-check` arguments (legacy default: `pr-preflight`). Missing,
+ambiguous, spoofed, or non-successful checks cannot make a task ready. Keep the
+database outside the checkout and preserve it across restarts. Poll with the
+deterministic CLI or an approved host scheduler, not a worker or repeated model
+turns. A waiting result requires no reasoning. Consume pending actionable
+events only after checking task ID and head, and acknowledge the event after
+handling. Explicitly rebind a reviewed new head; never silently adopt another
+PR. An attested merge completes a merge goal, not a deployment/verification
+goal. For the latter, perform the project's separate exact-release and runtime
+acceptance checks. This CLI does not launch agents, post queue commands, or
+authorize changes. See the runtime architecture document for command examples.
+
 ## Capacity Failure and Closure
 
 On a capacity rejection, preserve successful dispatches and reports, queue the
