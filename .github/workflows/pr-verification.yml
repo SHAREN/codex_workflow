@@ -17,5 +17,7 @@ jobs:
         run: python -B scripts/test_workflow_runtime.py -v
       - name: Deployment token report tests
         run: python -B scripts/test_deployment_token_report.py -v
+      - name: Merge lifecycle adapter tests
+        run: python -B scripts/test_merge_tasks.py -v
       - name: Validate workflow package
         run: python -B codex_workflow/runtime/workflow.py validate --package-root codex_workflow --json

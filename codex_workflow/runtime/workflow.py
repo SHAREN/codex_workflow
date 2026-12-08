@@ -104,6 +104,8 @@ def parse_args() -> argparse.Namespace:
     _add_common(validate, project=False)
     validate.add_argument("--package-root", type=Path, default=PACKAGE_ROOT)
 
+    from runtime.merge_tasks import register_parser
+    register_parser(commands)
     return parser.parse_args()
 
 
@@ -217,6 +219,9 @@ def main() -> int:
     args = parse_args()
     temporary = None
     try:
+        if args.command == "merge-task":
+            from runtime.merge_tasks import run
+            return run(args)
         runtime, project = _paths(args)
         if args.command == "version":
             version_path = _version_path(runtime.runtime)
@@ -402,7 +407,7 @@ def main() -> int:
                 args,
             )
         raise WorkflowError(f"unsupported command: {args.command}")
-    except (OSError, WorkflowError) as error:
+    except (OSError, WorkflowError, ValueError) as error:
         _emit({"error": str(error), "applied": False}, compact=getattr(args, "json", False))
         return 1
     finally:
