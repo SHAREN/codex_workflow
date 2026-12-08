@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,36 @@ class MergeTaskTests(unittest.TestCase):
         self.checks[0]["conclusion"] = "failure"
         self.assertEqual(m.evaluate(self.task, self.pr, self.checks, {})[0], "PREFLIGHT_FAILED")
 
+    def test_project_specific_required_checks(self):
+        names = ["verify", "integration"]
+        m.bind(self.db, "multi", self.repo, 1, self.head, "merged", required_checks=names)
+        task = dict(self.db.execute("SELECT * FROM merge_tasks WHERE task='multi'").fetchone())
+        checks = self.checks[1:] + [{"name": "verify", "app": {"slug": "github-actions"},
+                                    "status": "completed", "conclusion": "success"}]
+        self.assertEqual(m.evaluate(task, self.pr, checks, {})[0], "WAITING")
+        checks.append({"name": "integration", "app": {"slug": "other"},
+                       "status": "completed", "conclusion": "success"})
+        self.assertEqual(m.evaluate(task, self.pr, checks, {})[0], "WAITING")
+        checks[-1]["app"]["slug"] = "github-actions"
+        self.assertEqual(m.evaluate(task, self.pr, checks, {})[0], "READY_FOR_QUEUE")
+        checks[-1]["conclusion"] = "failure"
+        self.assertEqual(m.evaluate(task, self.pr, checks, {})[0], "PREFLIGHT_FAILED")
+        with self.assertRaises(ValueError):
+            m.bind(self.db, "multi", self.repo, 1, self.head, "merged", required_checks=["verify"])
+        self.db.rollback()
+
+    def test_legacy_db_migrates_default_check(self):
+        path = Path(self.temp.name) / "legacy.sqlite"
+        with closing(sqlite3.connect(path)) as old, old:
+            old.execute("CREATE TABLE merge_tasks(task TEXT PRIMARY KEY, repo TEXT NOT NULL, "
+                        "pr INTEGER NOT NULL, head TEXT NOT NULL, goal TEXT NOT NULL, "
+                        "status TEXT, detail TEXT, observed REAL NOT NULL DEFAULT 0)")
+            old.execute("INSERT INTO merge_tasks(task,repo,pr,head,goal) VALUES(?,?,?,?,?)",
+                        ("legacy", self.repo, 1, self.head, "merged"))
+        with closing(m.connect(path)) as db:
+            task = dict(db.execute("SELECT * FROM merge_tasks").fetchone())
+            self.assertEqual(m.evaluate(task, self.pr, self.checks, {})[0], "READY_FOR_QUEUE")
+
     def test_waiting_request_and_conflict(self):
         self.checks[2]["status"] = "in_progress"
         self.assertEqual(m.evaluate(self.task, self.pr, self.checks, {"status": "WAITING_QUEUE_CONDITIONS"})[0], "WAITING")
@@ -62,7 +93,7 @@ class MergeTaskTests(unittest.TestCase):
         event = m.pending(self.db, "task")[0]
         m.record(self.db, self.task, "PREFLIGHT_FAILED", "failure", 11)
         self.assertEqual(m.pending(self.db, "task"), [event])
-        with m.connect(self.path) as reopened:
+        with closing(m.connect(self.path)) as reopened:
             self.assertEqual(m.pending(reopened, "task"), [event])
         m.record(self.db, self.task, "WAITING", "queued", 12)
         self.assertEqual(m.pending(self.db, "task"), [])

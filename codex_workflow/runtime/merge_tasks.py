@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ def register_parser(commands):
     bind.add_argument("--head", required=True)
     bind.add_argument("--goal", choices=GOALS, default="merged")
     bind.add_argument("--replace-head", action="store_true", help="explicit owner-approved revised head")
+    bind.add_argument("--required-check", action="append", help="Exact required GitHub Actions check name; repeat for each required check. Default: pr-preflight.")
     poll = sub.add_parser("poll")
     poll.add_argument("--task", required=True)
     poll.add_argument("--queue-db", type=Path, help="optional read-only Mergify monitor database")
@@ -47,6 +49,9 @@ def connect(path):
     db.execute("""CREATE TABLE IF NOT EXISTS merge_tasks(
         task TEXT PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL,
         head TEXT NOT NULL, goal TEXT NOT NULL, status TEXT, detail TEXT, observed REAL NOT NULL DEFAULT 0)""")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(merge_tasks)")}
+    if "required_checks" not in columns:
+        db.execute("""ALTER TABLE merge_tasks ADD COLUMN required_checks TEXT NOT NULL DEFAULT '["pr-preflight"]'""")
     db.execute("""CREATE TABLE IF NOT EXISTS merge_events(
         id INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, head TEXT NOT NULL,
         status TEXT NOT NULL, detail TEXT NOT NULL, ack INTEGER NOT NULL DEFAULT 0)""")
@@ -54,22 +59,38 @@ def connect(path):
     return db
 
 
-def bind(db, task, repo, pr, head, goal, replace=False):
+def normalize_checks(names):
+    if names is None:
+        names = ["pr-preflight"]
+    if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 64:
+        raise ValueError("one to 64 exact required checks are needed")
+    if any(not isinstance(n, str) or not n.strip() or n != n.strip()
+           or len(n) > 200 or any(ord(c) < 32 for c in n) for n in names):
+        raise ValueError("invalid required check name")
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate required check names")
+    return sorted(names)
+
+
+def bind(db, task, repo, pr, head, goal, replace=False, required_checks=None):
     if not TASK.fullmatch(task) or not REPO.fullmatch(repo) or not SHA.fullmatch(head) or pr < 1 or goal not in GOALS:
         raise ValueError("invalid binding")
+    names = normalize_checks(required_checks)
     db.execute("BEGIN IMMEDIATE")
     old = db.execute("SELECT * FROM merge_tasks WHERE task=?", (task,)).fetchone()
     if old:
         if (old["repo"], old["pr"], old["goal"]) != (repo, pr, goal):
             raise ValueError("task identity or goal differs; use a new task ID")
+        if normalize_checks(json.loads(old["required_checks"])) != names:
+            raise ValueError("required checks changed; use a new task ID")
         if old["head"] == head:
             db.commit()
             return
         if not replace:
             raise ValueError("head changed; explicit --replace-head required")
         db.execute("UPDATE merge_events SET ack=1 WHERE task=?", (task,))
-    db.execute("INSERT OR REPLACE INTO merge_tasks VALUES(?,?,?,?,?,NULL,NULL,0)",
-               (task, repo, pr, head, goal))
+    db.execute("INSERT OR REPLACE INTO merge_tasks(task,repo,pr,head,goal,status,detail,observed,required_checks) "
+               "VALUES(?,?,?,?,?,NULL,NULL,0,?)", (task, repo, pr, head, goal, json.dumps(names)))
     db.commit()
 
 
@@ -90,7 +111,7 @@ def trusted_check(checks, name, app):
 def queue_snapshot(path, task):
     if path is None or not path.is_file():
         return {}
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         row = db.execute("SELECT data FROM snapshots WHERE repo=? AND pr=?",
                          (task["repo"], task["pr"])).fetchone()
     snapshot = json.loads(row[0]) if row else {}
@@ -123,14 +144,20 @@ def evaluate(task, pr, checks, queue):
         return "DEQUEUED", str(queue.get("reason") or "inspect current Mergify evidence")
     if "queued" in labels:
         return "WAITING", "Mergify owns the queue"
-    preflight = trusted_check(checks, "pr-preflight", "github-actions")
-    if preflight in ("failure", "timed_out", "cancelled", "action_required", "startup_failure"):
-        return "PREFLIGHT_FAILED", preflight
+    try:
+        names = normalize_checks(json.loads(task.get("required_checks", '["pr-preflight"]')))
+    except (ValueError, TypeError):
+        return "EVIDENCE_UNAVAILABLE", "invalid stored required checks"
+    results = {name: trusted_check(checks, name, "github-actions") for name in names}
+    failed = {name: status for name, status in results.items()
+              if status in ("failure", "timed_out", "cancelled", "action_required", "startup_failure")}
+    if failed:
+        return "PREFLIGHT_FAILED", json.dumps(failed, sort_keys=True)
     if queue.get("status") == "WAITING_QUEUE_CONDITIONS" and trusted_check(checks, "Mergify Merge Queue", "mergify") is None:
         return "WAITING", "queue request accepted; waiting for conditions"
     if pr.get("draft") or pr.get("mergeable") is not True:
         return "WAITING", "draft or mergeability unknown"
-    if (preflight == "success"
+    if (all(status == "success" for status in results.values())
             and trusted_check(checks, "Mergify Merge Protections", "mergify") in ("success", "neutral", "skipped")
             and trusted_check(checks, "Mergify Merge Queue", "mergify") == "neutral"):
         if task["goal"] == "prepared":
@@ -178,9 +205,9 @@ def pending(db, task):
 
 
 def run(args):
-    with connect(args.db) as db:
+    with closing(connect(args.db)) as db, db:
         if args.merge_action == "bind":
-            bind(db, args.task, args.repo, args.pr, args.head, args.goal, args.replace_head)
+            bind(db, args.task, args.repo, args.pr, args.head, args.goal, args.replace_head, args.required_check)
         row = db.execute("SELECT * FROM merge_tasks WHERE task=?", (args.task,)).fetchone()
         if row is None:
             raise ValueError("unknown task")

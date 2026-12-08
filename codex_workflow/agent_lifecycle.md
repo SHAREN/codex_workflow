@@ -73,7 +73,10 @@ closed Tester on recheck. Worker identity retention must not block progress.
 ## External merge and release waits
 
 For a project with an enabled Mergify integration, bind only the owning task's
-reviewed PR and exact head to the runtime's `merge-task` command. Keep the
+reviewed PR and exact head to the runtime's `merge-task` command.
+Bind the repository's exact required GitHub Actions checks with repeatable
+`--required-check` arguments (legacy default: `pr-preflight`). Missing,
+ambiguous, spoofed, or non-successful checks cannot make a task ready. Keep the
 database outside the checkout and preserve it across restarts. Poll with the
 deterministic CLI or an approved host scheduler, not a worker or repeated model
 turns. A waiting result requires no reasoning. Consume pending actionable
