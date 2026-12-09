@@ -4,9 +4,11 @@
 
 ![Workflow illustration](illustration.png)
 
+SHAREN development fork of [the original Codex Workflow](https://github.com/viettran-edgeAI/codex_workflow). The optional observer is read-only; automatic external wake is not yet validated. See [the fork design and safety boundaries](codex_workflow/watchdog.md), the [workflow supervision guide](codex_workflow/supervision.md), and the [activity audit guide](codex_workflow/activity_audit.md).
+
 Built for token-efficient agent orchestration, with swarm execution, persistent context support, and compact knowledge handoffs between agents. `agent_docs/` provides durable project memory for goals, architecture, decisions, progress, and session handoffs.
 
-> ⭐ For lightweight tasks, it won’t overdo things. Light route is default.
+> ⭐ Heavy is the owner-selected default route. Standalone questions and small bounded tasks retain its fast path.
 
 ## 1. Quick installation ⚙️
 ### Open Codex CLI / Codex app from your project directory
@@ -14,9 +16,9 @@ Built for token-efficient agent orchestration, with swarm execution, persistent 
 Change permision to `approve for me` or `full access`.
 ▶️ Send:
 ```text
-Download and extract the latest `codex_workflow-<version>.zip` asset from https://github.com/viettran-edgeAI/codex_workflow/releases. Verify it against `SHA256SUMS`, then read the bundled `codex_workflow/operate/bootstrap.md` and follow it to complete the initial installation.
+Download and extract the latest `codex_workflow-<version>.zip` asset from https://github.com/SHAREN/codex_workflow/releases. Verify it against `SHA256SUMS`, then read the bundled `codex_workflow/operate/bootstrap.md` and follow it to complete the initial installation.
 ```
-> ⭐ Recommended: use 5.6 Luna xhigh for installation. 
+> ⭐ Use the registered workflow roles; their model profiles follow the current generation policy.
 
 🔄 Restart Codex after installation
 
@@ -34,7 +36,7 @@ The initial bootstrap will include creating the project documentation framework 
 - Medium route: Use Explorer, Investigator, and Archivist for read-only discovery, solution research, and documentation while the main agent handles implementation and verification. Choose this route when you want workflow-mode context support without delegating production work, like front-end design, visualization, or 3D works, but it will burn tokens faster than Heavy route.
 
 ### How to use
-- Normally, for simple work, general Q&A, you don't need to do anything. `light route` is the default route.
+- Heavy is the owner-selected default route. Standalone questions, searches, and small bounded tasks keep the upstream Heavy fast path.
 - Medium and Heavy retain a fast path for standalone questions, searches,
   read-only research, and small bounded tasks. These tasks do not trigger
   deployment intake, automatic project-document updates, or closure reporting.

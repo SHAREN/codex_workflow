@@ -47,7 +47,15 @@ jobs:
           release_version="${release_tag#v}"
           release_archive="dist/codex_workflow-${release_version}.zip"
           python -B scripts/test_workflow_runtime.py -v
+          python -B scripts/test_orchestration.py -v
+          python -B scripts/test_model_family.py -v
+          python -B scripts/test_luna_checkpoint_guard.py -v
+          python -B scripts/test_watchdog.py -v
+          python -B scripts/test_workflow_monitor.py -v
+          python -B scripts/test_activity_audit.py -v
+          python -B codex_workflow/runtime/startup.py --self-test
           python -B scripts/test_deployment_token_report.py -v
+          python -B scripts/test_merge_tasks.py -v
           python -B codex_workflow/runtime/workflow.py validate \
             --package-root codex_workflow \
             --json

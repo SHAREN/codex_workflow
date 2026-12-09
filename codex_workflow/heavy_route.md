@@ -25,6 +25,7 @@ rollouts only when the package genuinely requires that capability.
 | Explorer | A read-only worker mapping a bounded project-context task and returning evidence and gaps. |
 | Investigator | A read-only worker researching a bounded fault or solution problem. Each can propose options; the main makes every project decision. |
 | Default Executor | A Luna production worker owning local discovery, implementation, self-check, deployment operations, and ordinary repair inside one bounded package. |
+| Terra Executor | A native Terra High fallback for a new admitted medium/high package after actual Hydrogen failure or insufficiency, or a concrete scope restriction; also one evidence-backed Luna repair. It is not a default executor. |
 | Senior Executor | The one optional Sol worker for an exceptionally difficult mathematical, logical, architectural, or cross-cutting package. |
 | Tester | An independent verifier owning the assigned verification, test assets, and suitable test execution, but not production repair. |
 | Archivist | The required substantive-deployment closure worker defined by `~/.codex/codex_workflow/archivist.md`. It owns concise assigned documentation outside the main-owned deployment-state documents, read-only Git reporting, and the closing Deployment Token Report. |
@@ -188,10 +189,9 @@ blocker.
 - Launch independent non-overlapping implementation packages together when
   dependencies allow. Preserve sequential ordering for dependencies,
   overlapping mutations, uncertainty, or risk.
-- Do not poll workers, request status-only updates, inspect activity files, or
-  repeatedly ask for already available evidence. Use lifecycle events and
-  appropriately long waits. Use `list_agents` only to resolve genuine
-  terminal-state uncertainty.
+- Do not poll workers or request routine updates. Use native waits (20 minutes
+  by default), never repeated sleep calls. Apply `watchdog.md` reconciliation
+  after every empty timeout, plus evidence reuse, bounded repair and closure.
 - Leave routine checks, large output, command selection, and initial failure
   diagnosis with the responsible worker. Return failed or ambiguous operational
   evidence to it instead of starting a main-agent diagnostic loop.
@@ -200,11 +200,12 @@ blocker.
   independent Tester for recheck. Replace unavailable workers within capacity
   under `agent_lifecycle.md`. Retain the main's repair and acceptance decisions;
   do not rediagnose or repair in the main.
-- Escalate to a main-owned decision only for capsule conflict, cross-package
-  contract change, invalidated material assumptions, expanded ownership,
-  security or migration risk, an external blocker, or repeated focused failure.
-  The resulting main action is a decision and revised package, not operational
-  takeover.
+- Follow the provider and escalation policy in `watchdog.md`: run
+  `runtime/orchestration.py --request next` once per new assignment or material
+  repair decision; reuse provider evidence and preserve a per-defect ledger.
+- Require bounded review for repeated focused failure, capsule or contract
+  conflict, invalidated assumptions, expanded ownership, security or migration
+  risk, or an external blocker; revise the package, not operational takeover.
 - After one evidence-free worker response, send one focused retry. After a
   second, replace the worker or report the limitation; do not take over its
   production or verification work.

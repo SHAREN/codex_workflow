@@ -1,5 +1,5 @@
 <!-- codex-workflow-user-id: viettran-edgeAI/codex_workflow -->
-<!-- codex-workflow-version: 1.2.3 -->
+<!-- codex-workflow-version: 1.2.4-sharen.4 -->
 <!-- codex-workflow-user-managed-start -->
 # AGENTS.md
 
@@ -22,8 +22,9 @@ documentation support from `~/.codex/codex_workflow/medium_route.md`;
 exploration, and solution research under
 `~/.codex/codex_workflow/heavy_route.md`.
 
-Follow the user's route selection. Use Light when none is selected; do not infer
-Medium or Heavy. Keep the route until the user changes it or the session ends.
+Follow the user's explicit route selection. Use Heavy when a new session has no
+route override. Keep the selected route until the user changes it or the
+session ends; the next session returns to Heavy by default.
 
 ## Rollout Efficiency
 
@@ -66,4 +67,26 @@ exactly.
 
 - codex_workflow --remove
   Guide: ~/.codex/codex_workflow/operate/remove.md.
+
+<!-- local-workflow-owner-policy-start -->
+## Owner-selected routing policies
+
+- Heavy is the default route for new sessions; an explicit route change lasts
+  for the current session. Preserve the upstream Heavy fast path for standalone
+  questions and small bounded tasks.
+- For eligible medium or high work, attempt the approved Hydrogen route first.
+  Use the real receipt and result to justify fallback. Terra High is the native
+  fallback for a new admitted medium or high package without a Luna prerequisite;
+  Luna repair still follows the role-specific checkpoint and ownership gates.
+- Native GPT roles keep their model tier. Select the exact generation when it
+  is available; otherwise choose the nearest verified generation in the same
+  tier, preferring older on a tie. Senior aliases are the same canonical role
+  for budgets, ownership, and closure.
+- Treat Luna checkpoint hooks as a workflow-level guard, not platform-wide
+  interception. Verify exact local journal identity and model; if a hook is
+  unavailable, use the documented native review process. Do not infer live
+  delivery or automatic escalation from installation or offline tests.
+- Use `runtime/startup.py` for read-only repository startup evidence. Refresh
+  only facts affected by a mutation or required by an acceptance gate.
+<!-- local-workflow-owner-policy-end -->
 <!-- codex-workflow-user-managed-end -->

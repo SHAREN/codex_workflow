@@ -176,6 +176,19 @@ def _plan_gitignore_remove(project: ProjectPaths) -> Mutation | None:
 
 def _plan_source_cleanup(project: ProjectPaths) -> tuple[list[Mutation], list[Path]]:
     source = project.source_dir
+    # Windows and some macOS filesystems resolve these two names to the same
+    # entry. Only clean a staging directory when its on-disk spelling matches
+    # the dedicated staging name; a checked-in lowercase `codex_workflow/`
+    # package is source, not extracted `Codex_Workflow/` staging.
+    try:
+        source = next(
+            (entry for entry in project.root.iterdir() if entry.name == source.name),
+            None,
+        )
+    except OSError as error:
+        raise ValidationError(f"cannot inspect project package staging path: {error}") from error
+    if source is None:
+        return [], []
     if source.is_symlink():
         raise ValidationError(
             f"refusing to remove symlinked package staging directory: {source}"

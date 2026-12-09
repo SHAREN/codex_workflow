@@ -39,8 +39,11 @@ agents including the main (2026-10-21), leaving at most three worker turns.
 1. Keep a compact working queue of Task IDs, role, ownership, dependencies,
    worker identity, and state. Use retained context, not a new durable ledger.
 2. Dispatch ready, independent tasks together up to available capacity. Wait
-   for their reports using lifecycle events or an appropriate wait. Save each
-   compact report and its evidence references before releasing the worker.
+   for their reports using lifecycle events or a 1200000 ms native wait (use
+   the nearest supported bound on other hosts). Do not ask for routine updates.
+   On an empty timeout, reconcile once using `watchdog.md` before another wait.
+   Never substitute sleep/poll loops for native wait; wait only for outstanding
+   active assignments. Save each compact report and its evidence before releasing workers.
 3. Reuse an idle worker only for compatible work in the same role. Send a full
    capsule with a new Task ID for a new package; a continuation keeps its Task
    ID and receives only the delta. Independent Explorer or Investigator angles
@@ -105,6 +108,8 @@ relevant reports and admit one Archivist within the active budget. Under an
 active-turn cap, completed turns suffice even when their threads are retained
 and no close operation exists. Close finished threads only when an applicable
 open-thread cap requires their release and the host supports that operation.
-Create required roles only when their tasks are ready. Wait for the required
+Reconcile every required Task ID before completion: accepted, explicitly blocked,
+or outstanding. Dispatch or recover outstanding work. Create required roles only
+when ready. Wait for the required
 documentation and reporting handoff, preserve it, and release the Archivist if
 supported.

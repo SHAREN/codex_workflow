@@ -15,6 +15,20 @@ jobs:
           python-version: "3.11"
       - name: Workflow runtime tests
         run: python -B scripts/test_workflow_runtime.py -v
+      - name: Routing and receipt tests
+        run: python -B scripts/test_orchestration.py -v
+      - name: Model family profile tests
+        run: python -B scripts/test_model_family.py -v
+      - name: Luna checkpoint guard tests
+        run: python -B scripts/test_luna_checkpoint_guard.py -v
+      - name: Worker observer tests
+        run: python -B scripts/test_watchdog.py -v
+      - name: Workflow monitor tests
+        run: python -B scripts/test_workflow_monitor.py -v
+      - name: Activity audit tests
+        run: python -B scripts/test_activity_audit.py -v
+      - name: Startup self-test
+        run: python -B codex_workflow/runtime/startup.py --self-test
       - name: Deployment token report tests
         run: python -B scripts/test_deployment_token_report.py -v
       - name: Merge lifecycle adapter tests

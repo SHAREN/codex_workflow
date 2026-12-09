@@ -117,7 +117,10 @@ class MarkerTests(unittest.TestCase):
         self.assertNotIn("agent_docs", agents_policy)
         self.assertNotIn("## Project Documentation", agents_policy)
         self.assertNotIn("codex-workflow-deployment-start:", agents_policy)
-        self.assertIn("Use Light when none is selected", agents_policy)
+        self.assertIn(
+            "Use Heavy when a new session has no route override",
+            " ".join(agents_policy.split()),
+        )
         for policy in (agents_policy, medium, heavy):
             policy_flat = " ".join(policy.split())
             self.assertNotIn("start exactly two", policy_flat)
@@ -221,7 +224,7 @@ class MarkerTests(unittest.TestCase):
         self.assertIn('model = "gpt-6-luna"', explorer)
         self.assertIn('model = "gpt-6-luna"', investigator)
         self.assertIn('model = "gpt-6-luna"', executor)
-        self.assertIn('model = "gpt-6.1-sol"', senior)
+        self.assertIn('model = "gpt-6.2-sol"', senior)
         self.assertIn('model = "gpt-6-luna"', tester)
         self.assertIn('model = "gpt-6-luna"', archivist)
 
@@ -293,6 +296,20 @@ class MarkerTests(unittest.TestCase):
             (root / "agent_lifecycle.md").unlink()
             with self.assertRaisesRegex(ValidationError, "agent_lifecycle.md"):
                 PackageLayout.resolve(root)
+
+    def test_package_requires_workflow_monitor_assets(self) -> None:
+        for missing in ("runtime/workflow_monitor.py", "supervision.md"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "codex_workflow"
+                shutil.copytree(
+                    PACKAGE,
+                    root,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
+                (root / missing).unlink()
+                with self.assertRaises(ValidationError) as raised:
+                    PackageLayout.resolve(root)
+                self.assertIn(missing, str(raised.exception))
 
     def test_closure_bootstrap_and_worker_boundaries_remain_explicit(self) -> None:
         skill = (
@@ -523,8 +540,8 @@ class PlatformSettingsTests(unittest.TestCase):
             tomllib.loads(rendered)["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
             },
         )
@@ -553,8 +570,8 @@ class PlatformSettingsTests(unittest.TestCase):
             tomllib.loads(rendered)["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
                 "keep_legacy": "keep",
             },
@@ -608,7 +625,7 @@ class PlatformSettingsTests(unittest.TestCase):
             'keep_feature = "keep"\n\n'
             "[features.multi_agent_v2]\n"
             "enabled = true\n"
-            "min_wait_timeout_ms = 300000\n"
+            "min_wait_timeout_ms = 900000\n"
             "default_wait_timeout_ms = 600000\n"
             "max_wait_timeout_ms = 1800000\n"
             'keep_legacy = "keep"\n'
@@ -691,6 +708,8 @@ class ReleaseTests(unittest.TestCase):
         cases = (
             ("operate/user_AGENTS.md", "archive is missing"),
             ("agent_lifecycle.md", "archive is missing"),
+            ("runtime/workflow_monitor.py", "archive is missing"),
+            ("supervision.md", "archive is missing"),
             ("project_docs/project_diary.md", "workflow package validation failed"),
         )
         for missing, error in cases:
@@ -929,8 +948,8 @@ class LifecycleIntegrationTests(unittest.TestCase):
             ["features"]["multi_agent_v2"],
             {
                 "enabled": True,
-                "min_wait_timeout_ms": 300000,
-                "default_wait_timeout_ms": 300000,
+                "min_wait_timeout_ms": 900000,
+                "default_wait_timeout_ms": 1200000,
                 "max_wait_timeout_ms": 1800000,
             },
         )
@@ -1019,6 +1038,22 @@ class LifecycleIntegrationTests(unittest.TestCase):
             repeated.splitlines().count(".codex_workflow_hidden_resources/"), 1
         )
         self.assertNotIn("AGENTS.md", repeated)
+
+    def test_bootstrap_preserves_lowercase_checked_in_package_on_case_insensitive_fs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project_root = Path(temporary)
+            checked_in = project_root / "codex_workflow"
+            source_file = checked_in / "runtime" / "workflow.py"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("tracked source", encoding="utf-8")
+            staging_alias = project_root / "Codex_Workflow"
+            if not staging_alias.exists():
+                self.skipTest("requires a case-insensitive filesystem")
+
+            project = ProjectPaths(project_root)
+            plan_project_install(self.package, project).apply()
+
+            self.assertEqual(source_file.read_text(encoding="utf-8"), "tracked source")
 
     def test_remove_restores_project_local_instructions_and_gitignore(self) -> None:
         self.bootstrap(existing_agents="# Original project instructions\nKeep this.\n")
@@ -1201,7 +1236,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
         config = self.runtime.config_toml.read_text(encoding="utf-8")
         self.runtime.config_toml.write_text(
             config.replace(
-                "min_wait_timeout_ms = 300000",
+                "min_wait_timeout_ms = 900000",
                 'min_wait_timeout_ms = 1000\nkeep_user = "yes"',
             ),
             encoding="utf-8",
@@ -1238,8 +1273,8 @@ class LifecycleIntegrationTests(unittest.TestCase):
         v2_settings = tomllib.loads(self.runtime.config_toml.read_text(encoding="utf-8"))[
             "features"
         ]["multi_agent_v2"]
-        self.assertEqual(v2_settings["min_wait_timeout_ms"], 300000)
-        self.assertEqual(v2_settings["default_wait_timeout_ms"], 300000)
+        self.assertEqual(v2_settings["min_wait_timeout_ms"], 900000)
+        self.assertEqual(v2_settings["default_wait_timeout_ms"], 1200000)
         self.assertEqual(v2_settings["max_wait_timeout_ms"], 1800000)
         self.assertEqual(v2_settings["keep_user"], "yes")
         installed_skill = self.runtime.skills / "deployment-token-report"
