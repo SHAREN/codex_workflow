@@ -74,8 +74,13 @@ exactly.
 - Heavy is the default route for new sessions; an explicit route change lasts
   for the current session. Preserve the upstream Heavy fast path for standalone
   questions and small bounded tasks.
-- For eligible medium or high work, attempt the approved Hydrogen route first.
-  Use the real receipt and result to justify fallback. Terra High is the native
+- Check the user-owned `~/.codex/codex_workflow/settings.json` before dispatch.
+  `hydrogen_enabled: false` overrides Hydrogen-first policy: use the admitted
+  native Terra route without requesting Hydrogen or inventing a failure receipt.
+  Read/change the switch with `python runtime/orchestration.py --hydrogen status`,
+  replacing `status` with `disabled` or `enabled` to set it; default is enabled.
+- When enabled, eligible medium or high work attempts Hydrogen first and uses
+  its real receipt and result to justify fallback. Terra High is the native
   fallback for a new admitted medium or high package without a Luna prerequisite;
   Luna repair still follows the role-specific checkpoint and ownership gates.
 - Native GPT roles keep their model tier. Select the exact generation when it

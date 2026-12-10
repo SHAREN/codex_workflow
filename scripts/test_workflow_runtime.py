@@ -1220,6 +1220,24 @@ class LifecycleIntegrationTests(unittest.TestCase):
         plan_project_install(self.package, self.project).apply()
         self.assertEqual(self.project.active.read_text(), "Locally revised policy.\n")
 
+    def test_update_preserves_user_hydrogen_setting(self) -> None:
+        self.bootstrap()
+        settings = self.runtime.runtime / "settings.json"
+        saved = '{"hydrogen_enabled": false, "keep": "user"}\n'
+        settings.write_text(saved, encoding="utf-8")
+        incoming = self.incoming_package("incoming", NEXT_PACKAGE_VERSION)
+        (incoming.root / "settings.json").write_text(
+            '{"hydrogen_enabled": true}\n', encoding="utf-8"
+        )
+        plan_update(incoming, self.runtime, self.project).apply()
+        self.assertEqual(settings.read_text(encoding="utf-8"), saved)
+        state = json.loads((self.runtime.runtime / "install_state.json").read_text())
+        self.assertNotIn("settings.json", state["owned_runtime_files"])
+        archive = self.root / "package.zip"
+        build_zip(incoming.root, archive)
+        with zipfile.ZipFile(archive) as payload:
+            self.assertNotIn("codex_workflow/settings.json", payload.namelist())
+
     def test_update_restores_workers_and_preserves_project_state(self) -> None:
         self.bootstrap(existing_agents="Local policy.\n")
         gitignore = self.project.gitignore

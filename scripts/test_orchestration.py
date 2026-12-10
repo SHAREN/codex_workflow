@@ -1,4 +1,6 @@
 import pathlib, sys, unittest, tempfile, subprocess, json, time, uuid, os
+import contextlib, io
+from unittest import mock
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RUNTIME=ROOT/"codex_workflow"/"runtime"
@@ -118,6 +120,62 @@ class Routing(unittest.TestCase):
  def test_cli_legacy_alias(self):
   r=subprocess.run([sys.executable,"-B",str(file),"--request","next","--main-model","gpt-6.2-sol","--native-role","explorer","--complexity","low","--hydrogen-state","ineligible","--ownership-released"],capture_output=True,text=True)
   self.assertEqual(json.loads(r.stdout)["model"],"Luna")
+
+class HydrogenSwitch(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory()
+  self.path=pathlib.Path(self.tmp.name)/"settings.json"
+  self.patch=mock.patch.object(m,"SETTINGS_PATH",self.path)
+  self.patch.start()
+ def tearDown(self):
+  self.patch.stop();self.tmp.cleanup()
+ def cli(self,*args):
+  output=io.StringIO()
+  with mock.patch.object(sys,"argv",["orchestration.py",*args]),contextlib.redirect_stdout(output):
+   code=m.main()
+  return code,json.loads(output.getvalue())
+ def test_cli_saved_switch_is_used_for_native_routing(self):
+  self.assertEqual(self.cli("--hydrogen","status")[1]["hydrogen_enabled"],True)
+  self.assertFalse(self.path.exists())
+  self.path.write_text('{"keep": 7}',encoding="utf-8")
+  self.assertEqual(self.cli("--hydrogen","disabled")[0],0)
+  self.assertEqual(json.loads(self.path.read_text()),{"keep":7,"hydrogen_enabled":False})
+  with mock.patch("model_family.apply_cap",side_effect=lambda decision,*args,**kw:decision):
+   code,result=self.cli("--request","next","--complexity","high","--ownership-released",
+                        "--hydrogen-eligible","--hydrogen-result","disabled","--hydrogen-evidence-ref","actual-disabled-result",
+                        "--main-model","gpt-6.2-astra")
+  self.assertEqual((code,result["model"],result["hydrogen_disposition"]),(0,"Terra","disabled_by_user"))
+  self.cli("--hydrogen","enabled")
+  with mock.patch("model_family.apply_cap",side_effect=lambda decision,*args,**kw:decision):
+   code,result=self.cli("--request","next","--complexity","high","--ownership-released","--hydrogen-eligible")
+  self.assertEqual((code,result["model"]),(0,"Hydrogen"))
+ def test_disabled_admission_needs_no_provider_receipt(self):
+  for eligible in (False,True):
+   result=m.admission(requested="terra_executor",complexity="medium",ownership_released=True,
+                      hydrogen_enabled=False,hydrogen_eligible=eligible)
+   self.assertTrue(result["allowed"])
+   self.assertEqual(result["hydrogen_disposition"],"disabled_by_user")
+  result=m.next_worker(complexity="high",ownership_released=True,hydrogen_eligible=True,
+                       hydrogen_result="disabled",hydrogen_evidence_ref="actual-disabled-result")
+  self.assertEqual((result["action"],result["reason"]),
+                   ("review","hydrogen_disabled_result_requires_settings_review"))
+ def test_disabled_preserves_luna_checkpoints_and_premium_gates(self):
+  base=dict(hydrogen_enabled=False,ownership_released=True)
+  self.assertEqual(m.next_worker(complexity="low",**base)["model"],"Luna")
+  self.assertEqual(m.next_worker(native_role="tester",**base)["model"],"Luna")
+  self.assertEqual(m.next_worker(complexity="high",hydrogen_enabled=False)["reason"],"release_overlapping_ownership")
+  self.assertEqual(m.next_worker(complexity="high",premium_active=True,**base)["action"],"blocked")
+  self.assertEqual(m.next_worker(complexity="high",terra_used=True,**base)["action"],"blocked")
+  evidence=dict(existing_luna=True,luna_iterations=30,attempts=1,reasoning_blocker=True,progress_state="stalled")
+  self.assertNotEqual(m.next_worker(**base,**evidence)["action"],"dispatch")
+  evidence["luna_iterations"]=40
+  self.assertEqual(m.next_worker(**base,**evidence)["model"],"Terra")
+ def test_invalid_settings_never_dispatch(self):
+  for content in ('{bad','[]','{"hydrogen_enabled":"false"}'):
+   self.path.write_text(content,encoding="utf-8")
+   code,result=self.cli("--request","next","--complexity","high","--ownership-released")
+   self.assertEqual((code,result["reason"]),(2,"workflow_settings_invalid"))
+   self.assertFalse(result["allowed"])
 
 class Evidence(unittest.TestCase):
  def setUp(self):

@@ -1,5 +1,18 @@
 # Project Diary
 
+## 2026-12-10 — Explicit provider choice
+
+- Keep the Hydrogen switch user-owned and separate from shipped defaults.
+  Disabling the provider is a user choice, not an outage or failed attempt.
+- The Codex Threads observer used an older runtime than Desktop. Their shared
+  model cache could not prove model availability in the runtime launching a
+  worker. Verify the actual runtime's advertised catalog; do not infer a model
+  downgrade from a different runtime's cache.
+- The active auxiliary Hydrogen adapter now defaults to no task deadline.
+  The outer MCP transport allows 24 hours; connection and file-operation
+  deadlines remain independent. This adapter is maintained separately.
+
+
 ## Decisions and Lessons
 
 - On case-insensitive Windows, the installer treated the tracked

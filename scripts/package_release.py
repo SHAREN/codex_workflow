@@ -234,6 +234,8 @@ def _source_entries(package_root: Path) -> Iterator[tuple[Path, str, bool]]:
     paths = [package_root, *package_root.rglob("*")]
     entries: list[tuple[Path, str, bool]] = []
     for path in paths:
+        if path == package_root / "settings.json":
+            continue
         if path.is_symlink():
             raise ReleaseError(f"symlinks are not allowed in release payload: {path}")
         if "__pycache__" in path.parts or path.suffix == ".pyc":

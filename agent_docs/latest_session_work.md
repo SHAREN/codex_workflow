@@ -1,5 +1,25 @@
 # Latest Session Work
 
+## Direct native routing — 2026-12-10
+
+Source branch: `fix/native-codex-routing-20261210`, based on `1e4f087`.
+The user-owned `~/.codex/codex_workflow/settings.json` currently contains
+`hydrogen_enabled: false`. Read or change it with
+`python runtime/orchestration.py --hydrogen status|disabled|enabled`.
+Hydrogen's Codex MCP server is also disabled by the owner; re-enabling both
+requires a new owner request. Native dispatch preserves the selected director,
+Luna checkpoints, Terra/Senior budgets and independent verification.
+
+The installed router and the one-line runtime update exclusion were promoted
+selectively. Existing installed Terra instructions were retained and augmented
+to accept `disabled_by_user`; its local template was synchronized to that
+profile. The installed check selected `gpt-6.1-terra` via built-in OpenAI.
+The source acceptance gate passed 29 focused tests, GitNexus and Git checks.
+No Codex thread or model inference was launched for validation.
+
+The prior supervision work below is retained as context.
+
+
 The integration branch is `feat/forkflow-supervision-20261209`, based on
 `9bd5c1b`. It packages the model router, worker profiles, checkpoint guard,
 and one-shot event reader while preserving the Mergify adapter.

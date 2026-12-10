@@ -1,5 +1,16 @@
 # Project Progress
 
+## Direct Codex provider mode — 2026-12-10
+
+The owner temporarily disabled Hydrogen. The installed routing CLI now selects
+native Terra without a provider attempt or fabricated failure receipt. Built-in
+OpenAI is already selected in both user and managed Codex settings; no load
+balancer is used. A read-only probe of the installed Desktop runtime advertised
+Terra 6.1, and the installed routing check selected it with `disabled_by_user`.
+The focused 29-test acceptance gate passed, including retention of the user's
+switch during update and exclusion of that setting from release archives.
+
+
 ## Goal
 
 Unify Forkflow delegation and the two-stage hourly audit of Codex activity.

@@ -6,11 +6,27 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 ROLES = ("default_executor", "terra_executor", "senior_executor")
 NATIVE_ROLES = ("default_executor", "explorer", "investigator", "tester", "archivist")
 HYDROGEN_STATES = ("unknown", "ready", "unavailable", "cooldown", "failed")
 HYDROGEN_INPUT_STATES = (*HYDROGEN_STATES, "ineligible")
+SETTINGS_PATH = Path(__file__).resolve().parents[1] / "settings.json"
+
+
+def hydrogen_setting(enabled=None):
+    """Read or change the user-owned switch; never submit a model request."""
+    try:
+        settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict) or type(settings.get("hydrogen_enabled", True)) is not bool:
+        raise ValueError("settings.json hydrogen_enabled must be a boolean")
+    if enabled is not None:
+        settings["hydrogen_enabled"] = enabled
+        SETTINGS_PATH.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return settings.get("hydrogen_enabled", True)
 
 def normalize_hydrogen_scope(state, eligible):
     """Legacy ineligible means out-of-scope, not provider outage; fail closed."""
@@ -26,10 +42,12 @@ SCOPE_INPUT_REASONS = (*SCOPE_REASONS, "sensitive_data")
 PROVIDER_RESULTS = ("cooldown", "busy", "region_blocked", "auth_required", "rate_limited",
                     "model_unavailable", "transport_error", "timeout", "provider_error",
                     "invalid_result", "scope_violation", "cancelled", "invalid_request",
-                    "tool_denied", "tool_missing", "client_error", "uncertain_result", "insufficient")
+                    "tool_denied", "tool_missing", "client_error", "uncertain_result", "insufficient", "disabled")
 
 def hydrogen_gate(state, eligible, tried, scope_reason, result, evidence_ref):
     """No implicit scope refusal or invented provider outage on a premium route."""
+    if result == "disabled":
+        return "hydrogen_disabled_result_requires_settings_review"
     # Legacy broad confidentiality label is not a provider restriction.
     if not eligible:
         if scope_reason == "sensitive_data":
@@ -104,7 +122,7 @@ def admission(*, requested, route="heavy", substantive=True, exceptional=False,
               complexity="low", native_role="default_executor",
               luna_iterations=None, last_reviewed_iterations=0, progress_state="unknown",
               existing_luna=False, hydrogen_ineligible_reason=None, hydrogen_result=None,
-              hydrogen_evidence_ref=None):
+              hydrogen_evidence_ref=None, hydrogen_enabled=True):
     """Decide on a bounded premium package, without spawning or widening access."""
     hydrogen_state, hydrogen_eligible = normalize_hydrogen_scope(hydrogen_state, hydrogen_eligible)
     if requested not in ROLES:
@@ -139,16 +157,18 @@ def admission(*, requested, route="heavy", substantive=True, exceptional=False,
         medium_or_high = complexity in ("medium", "high")
         if not (focused or medium_or_high):
             return {"allowed": False, "reason": "insufficient_luna_evidence"}
-        if not continuation:
+        if hydrogen_enabled and not continuation:
             gate = hydrogen_gate(hydrogen_state, hydrogen_eligible, hydrogen_tried,
                                  hydrogen_ineligible_reason, hydrogen_result, hydrogen_evidence_ref)
             if gate:
                 return {"allowed": False, "reason": gate}
             if hydrogen_state in ("ready", "unknown") and hydrogen_eligible and not hydrogen_tried and hydrogen_result is None:
                 return {"allowed": False, "reason": "try_hydrogen_first"}
-        return {"allowed": True, "reason": "focused_reasoning_repair" if focused else "hydrogen_unavailable_or_scope_ineligible",
+        return {"allowed": True, "reason": "focused_reasoning_repair" if focused else
+                ("hydrogen_unavailable_or_scope_ineligible" if hydrogen_enabled else "hydrogen_disabled_by_user"),
                 "admission_kind": "continuation" if continuation else ("luna_repair" if focused else "new_medium_high"),
-                "hydrogen_disposition": hydrogen_result if hydrogen_eligible else hydrogen_ineligible_reason}
+                "hydrogen_disposition": (hydrogen_result if hydrogen_eligible else hydrogen_ineligible_reason)
+                if hydrogen_enabled else "disabled_by_user"}
     if not exceptional and not (terra_unresolved and reasoning_blocker):
         return {"allowed": False, "reason": "not_exceptionally_difficult"}
     return {"allowed": True, "reason": "exceptional_reasoning_package"}
@@ -160,7 +180,7 @@ def next_worker(*, native_role="default_executor", complexity="medium",
                 no_progress_minutes=0, luna_iterations=None, last_reviewed_iterations=0,
                 progress_state="unknown", hydrogen_home_pc=False, hydrogen_home_pc_write=False,
                 existing_luna=False, hydrogen_ineligible_reason=None, hydrogen_result=None,
-                hydrogen_evidence_ref=None, **evidence):
+                hydrogen_evidence_ref=None, hydrogen_enabled=True, **evidence):
     """Choose one next action from verified, task-scoped observations.
     Unknown permits one actual eligible task, not a separate quota probe.
     Hydrogen is an advisory remote worker, not a local mutable owner.
@@ -168,7 +188,7 @@ def next_worker(*, native_role="default_executor", complexity="medium",
     hydrogen_state, hydrogen_eligible = normalize_hydrogen_scope(hydrogen_state, hydrogen_eligible)
     if native_role not in NATIVE_ROLES:
         raise ValueError("unknown native role")
-    if hydrogen_home_pc_write and (not hydrogen_home_pc or native_role!="default_executor"):
+    if hydrogen_enabled and hydrogen_home_pc_write and (not hydrogen_home_pc or native_role!="default_executor"):
         return {"action":"review","reason":"write_grant_requires_executor_and_home_pc_scope"}
     if complexity not in ("low", "medium", "high") or hydrogen_state not in HYDROGEN_STATES:
         raise ValueError("invalid complexity or provider state")
@@ -228,12 +248,12 @@ def next_worker(*, native_role="default_executor", complexity="medium",
     if evidence.get("terra_used", False) and not evidence.get("continuation", False):
         return {"action": "blocked", "reason": "package_budget_consumed"}
 
-    if not evidence.get("continuation", False):
+    if hydrogen_enabled and not evidence.get("continuation", False):
         gate = hydrogen_gate(hydrogen_state, hydrogen_eligible, hydrogen_tried,
                              hydrogen_ineligible_reason, hydrogen_result, hydrogen_evidence_ref)
         if gate:
             return {"action": "review", "reason": gate}
-    google_ready = (hydrogen_state in ("ready", "unknown") and hydrogen_eligible and
+    google_ready = (hydrogen_enabled and hydrogen_state in ("ready", "unknown") and hydrogen_eligible and
                     not hydrogen_tried and hydrogen_result is None and not evidence.get("continuation", False))
     if google_ready:
         return {"action": "dispatch", "provider": "antigravity_vps", "role": native_role,
@@ -246,6 +266,7 @@ def next_worker(*, native_role="default_executor", complexity="medium",
                          hydrogen_tried=hydrogen_tried, existing_luna=existing_luna,
                          hydrogen_ineligible_reason=hydrogen_ineligible_reason,
                          hydrogen_result=hydrogen_result, hydrogen_evidence_ref=hydrogen_evidence_ref,
+                         hydrogen_enabled=hydrogen_enabled,
                          **checkpoint_args, **evidence)
     return {"action": "dispatch" if decision["allowed"] else "blocked",
             "provider": "openai", "role": "terra_executor", "model": "Terra",
@@ -256,7 +277,9 @@ def next_worker(*, native_role="default_executor", complexity="medium",
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--request", choices=(*ROLES, "next"), required=True)
+    parser.add_argument("--request", choices=(*ROLES, "next"))
+    parser.add_argument("--hydrogen", choices=("status", "enabled", "disabled"),
+                        help="Read/change the user-owned Hydrogen switch; does not launch a model.")
     parser.add_argument("--main-model", help="Actual director model, not global config")
     parser.add_argument("--main-thread", help="Exact director thread UUID")
     parser.add_argument("--main-turn", help="Exact director turn UUID")
@@ -288,6 +311,21 @@ def main():
                  "hydrogen-eligible", "hydrogen-tried"):
         parser.add_argument("--"+flag, action="store_true")
     values = vars(parser.parse_args())
+    switch = values.pop("hydrogen")
+    if switch and values["request"]:
+        parser.error("--hydrogen cannot be combined with --request")
+    if not switch and not values["request"]:
+        parser.error("--request is required unless --hydrogen is used")
+    try:
+        enabled = hydrogen_setting(None if switch in (None, "status") else switch == "enabled")
+    except (ValueError, OSError) as error:
+        print(json.dumps({"action": "review", "allowed": False, "reason": "workflow_settings_invalid",
+                          "detail": str(error)[:200]}))
+        return 2
+    if switch:
+        print(json.dumps({"hydrogen_enabled": enabled, "settings_path": str(SETTINGS_PATH)}))
+        return 0
+    values["hydrogen_enabled"] = enabled
     values["requested"] = values.pop("request")
     from model_family import apply_cap
     main_model = values.pop("main_model")

@@ -25,7 +25,7 @@ rollouts only when the package genuinely requires that capability.
 | Explorer | A read-only worker mapping a bounded project-context task and returning evidence and gaps. |
 | Investigator | A read-only worker researching a bounded fault or solution problem. Each can propose options; the main makes every project decision. |
 | Default Executor | A Luna production worker owning local discovery, implementation, self-check, deployment operations, and ordinary repair inside one bounded package. |
-| Terra Executor | A native Terra High fallback for a new admitted medium/high package after actual Hydrogen failure or insufficiency, or a concrete scope restriction; also one evidence-backed Luna repair. It is not a default executor. |
+| Terra Executor | A native Terra High worker for a new admitted medium/high package when the user's Hydrogen switch is disabled, or after actual Hydrogen failure, insufficiency or scope restriction; also one evidence-backed Luna repair. It is not a default executor. |
 | Senior Executor | The one optional Sol worker for an exceptionally difficult mathematical, logical, architectural, or cross-cutting package. |
 | Tester | An independent verifier owning the assigned verification, test assets, and suitable test execution, but not production repair. |
 | Archivist | The required substantive-deployment closure worker defined by `~/.codex/codex_workflow/archivist.md`. It owns concise assigned documentation outside the main-owned deployment-state documents, read-only Git reporting, and the closing Deployment Token Report. |

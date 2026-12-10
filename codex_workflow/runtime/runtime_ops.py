@@ -42,6 +42,7 @@ def plan_runtime_files(
         "templates",
         ".source_backup",
         ".backups",
+        "settings.json",
         USER_STATE,
     }
     for source in sorted(package.root.rglob("*")):
