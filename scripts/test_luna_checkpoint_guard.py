@@ -25,6 +25,24 @@ class Guard(unittest.TestCase):
   d.update(more);return g.hook(d,sessions=self.sessions,state=self.state)
  def assess(self,progress,attempts=0,reasoning=False,blocker=None):
   return g.assess(self.scan(),progress,attempts,reasoning,"test-evidence",blocker,state=self.state)
+ def test_new_luna_family_keeps_all_three_evidence_guards(self):
+  import routing_evidence,watchdog
+  self.p.write_text(self.p.read_text(encoding="utf8").replace("gpt-6-luna","gpt-6.3-luna"),encoding="utf8")
+  self.responses(1,25)
+  self.assertEqual(self.scan()["iterations"],25)
+  self.assertEqual(self.hook()["hookSpecificOutput"]["permissionDecision"],"deny")
+  self.assertEqual(routing_evidence.count_luna(self.parent,self.role,[self.worker+":"+self.turn],self.sessions)["iterations"],25)
+  w=watchdog.Worker(self.worker,self.parent,0,self.turn)
+  for row in self.p.read_text(encoding="utf8").splitlines():
+   record=json.loads(row);record["timestamp"]="2026-12-10T00:00:00Z";w.apply(record)
+  self.assertEqual((w.model,w.responses),("gpt-6.3-luna",25))
+  self.assertTrue(w.report(1,30,3)["luna_checkpoint_due"])
+  self.append("turn_context",turn_id=self.turn,model="gpt-6.10-luna")
+  with self.assertRaises(ValueError):self.scan()
+  with self.assertRaises(ValueError):routing_evidence.count_luna(self.parent,self.role,[self.worker+":"+self.turn],self.sessions)
+  w.model="gpt-6.3-terra"
+  self.assertIsNone(w.report(1,30,3)["luna_checkpoint"])
+
  def test_25_checkpoint_blocks_and_productive_continues(self):
   self.responses(1,24);self.assertEqual(self.hook(),{})
   self.responses(25,25);self.assertEqual(self.hook()["hookSpecificOutput"]["permissionDecision"],"deny")

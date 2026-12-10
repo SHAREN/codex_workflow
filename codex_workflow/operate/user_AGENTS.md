@@ -83,10 +83,17 @@ exactly.
   its real receipt and result to justify fallback. Terra High is the native
   fallback for a new admitted medium or high package without a Luna prerequisite;
   Luna repair still follows the role-specific checkpoint and ownership gates.
-- Native GPT roles keep their model tier. Select the exact generation when it
-  is available; otherwise choose the nearest verified generation in the same
-  tier, preferring older on a tie. Senior aliases are the same canonical role
-  for budgets, ownership, and closure.
+- Before every native named spawn, run the routing helper and use its returned
+  stable agent_type. In settings, model_update_policy: latest_family selects the
+  newest advertised numeric version in that role's family and synchronizes its
+  existing profile/template before dispatch. Keep configured effort and role;
+  never substitute Sol for Luna or Terra. Version examples and alias names are
+  historical, not automatic-mode pins. Read runtime/model_family.md for exact
+  runtime evidence and the current-parent rule; do not use shared model caches.
+- model_update_policy: pinned disables catalog RPC and profile synchronization,
+  preserving manual model/provider choices. Select pinned before an intentional
+  LB rollback. An unset root director model follows native Codex's current
+  default. Senior aliases retain canonical ownership, budget and closure.
 - Treat Luna checkpoint hooks as a workflow-level guard, not platform-wide
   interception. Verify exact local journal identity and model; if a hook is
   unavailable, use the documented native review process. Do not infer live

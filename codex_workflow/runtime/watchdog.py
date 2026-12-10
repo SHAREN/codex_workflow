@@ -196,7 +196,11 @@ class Worker:
         checkpoint = max(self.responses // BUDGET_RESPONSES, (elapsed or 0) // BUDGET_SECONDS)
         # Separate exact Luna milestones from the generic 120-response budget.
         luna = None
-        if self.role in ("explorer", "default_executor") and self.model == "gpt-6-luna" and self.turn and not self.uncertainty:
+        try:
+            from .model_family import is_luna_model
+        except ImportError:
+            from model_family import is_luna_model
+        if self.role in ("explorer", "default_executor") and is_luna_model(self.model) and self.turn and not self.uncertainty:
             try:
                 try:
                     from . import orchestration as _routing

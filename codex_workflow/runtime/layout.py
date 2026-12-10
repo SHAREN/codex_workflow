@@ -120,6 +120,7 @@ class PackageLayout:
                 "runtime/workflow.py",
                 "runtime/orchestration.py",
                 "runtime/model_family.py",
+                "runtime/native_catalog.py",
                 "runtime/routing_evidence.py",
                 "runtime/luna_checkpoint_guard.py",
                 "runtime/startup.py",

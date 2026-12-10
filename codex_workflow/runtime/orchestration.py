@@ -283,6 +283,8 @@ def main():
     parser.add_argument("--main-model", help="Actual director model, not global config")
     parser.add_argument("--main-thread", help="Exact director thread UUID")
     parser.add_argument("--main-turn", help="Exact director turn UUID")
+    parser.add_argument("--runtime-version", help="Exact current native runtime, independent of the historical session creation version")
+    parser.add_argument("--codex-executable", help="Explicit official native executable for catalog metadata")
     parser.add_argument("--route", choices=("light", "medium", "heavy"), default="heavy")
     parser.add_argument("--leaf", action="store_true")
     parser.add_argument("--attempts", type=int, default=0)
@@ -331,6 +333,8 @@ def main():
     main_model = values.pop("main_model")
     main_thread = values.pop("main_thread")
     main_turn = values.pop("main_turn")
+    runtime_version = values.pop("runtime_version")
+    executable = values.pop("codex_executable")
     parent = values.pop("parent_thread")
     specs = values.pop("luna_worker_turn")
     task_key = values.pop("hydrogen_task_key")
@@ -374,7 +378,8 @@ def main():
         parser.error("iteration counter negative or regressed")
     if values["requested"] == "next":
         values.pop("requested")
-        decision = apply_cap(next_worker(**values), main_model, thread=main_thread, turn=main_turn)
+        decision = apply_cap(next_worker(**values), main_model, thread=main_thread, turn=main_turn,
+                             runtime_version=runtime_version, executable=executable)
         if iteration_evidence is not None: decision["iteration_evidence"] = iteration_evidence
         print(json.dumps(decision))
         return 2 if decision["action"] == "blocked" or decision.get("reason") == "model_family_evidence_required" else 0
@@ -382,7 +387,8 @@ def main():
         values.pop(key)
     decision = admission(**values)
     if decision.get("allowed"):
-        decision = apply_cap({**decision, "role": values["requested"]}, main_model, thread=main_thread, turn=main_turn)
+        decision = apply_cap({**decision, "role": values["requested"]}, main_model, thread=main_thread, turn=main_turn,
+                             runtime_version=runtime_version, executable=executable)
     if iteration_evidence is not None: decision["iteration_evidence"] = iteration_evidence
     print(json.dumps(decision))
     return 0 if decision["allowed"] else 2

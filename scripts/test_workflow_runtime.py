@@ -1223,7 +1223,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
     def test_update_preserves_user_hydrogen_setting(self) -> None:
         self.bootstrap()
         settings = self.runtime.runtime / "settings.json"
-        saved = '{"hydrogen_enabled": false, "keep": "user"}\n'
+        saved = '{"hydrogen_enabled": false, "model_update_policy": "latest_family", "catalog_executable": "auto", "keep": "user"}\n'
         settings.write_text(saved, encoding="utf-8")
         incoming = self.incoming_package("incoming", NEXT_PACKAGE_VERSION)
         (incoming.root / "settings.json").write_text(

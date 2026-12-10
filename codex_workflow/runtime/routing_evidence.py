@@ -5,6 +5,10 @@ import json
 import os
 import re
 import time
+try:
+    from .model_family import is_luna_model
+except ImportError:
+    from model_family import is_luna_model
 
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 TASK_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
@@ -62,7 +66,7 @@ def count_luna(parent,role,specs,sessions=None):
                     ids[t].add(rid)
             if p.stat().st_size<size:raise EvidenceError("journal changed during observation")
         for t in sorted(turns):
-            if t not in starts or models[t]!={"gpt-6-luna"}:raise EvidenceError("turn absent or not verified Luna")
+            if t not in starts or len(models[t])!=1 or not is_luna_model(next(iter(models[t]))):raise EvidenceError("turn absent or not verified Luna")
             if global_ids.intersection(ids[t]):raise EvidenceError("response ID reused across turns")
             global_ids.update(ids[t]);observed[worker+":"+t]=len(ids[t])
     return {"iterations":len(global_ids),"turns":observed,"source":"exact_local_journal","task_binding":"caller_ledger"}

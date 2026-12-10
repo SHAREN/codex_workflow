@@ -3,6 +3,10 @@ from __future__ import annotations
 import argparse, datetime, json, os, re, sys, tempfile
 from pathlib import Path
 import orchestration as routing
+try:
+    from .model_family import is_luna_model
+except ImportError:
+    from model_family import is_luna_model
 
 HOME=Path(__file__).resolve().parents[2]
 SESSIONS=HOME/"sessions"
@@ -80,7 +84,7 @@ def scan(parent,worker,turn,*,sessions=SESSIONS,state=STATE):
             c["offset"]=f.tell()
         c["ids"]=sorted(ids);c["models"]=sorted(models,key=str)
         atomic(cache,c)
-    if not c["started"] or models!={"gpt-6-luna"}:raise ValueError("not a verified Luna turn")
+    if not c["started"] or len(models)!=1 or not is_luna_model(next(iter(models))):raise ValueError("not a verified Luna turn")
     return {"parent":parent,"worker":worker,"turn":turn,"role":role,"iterations":len(ids),"terminal":c["terminal"]}
 
 def review_path(s,state):return key(s["parent"],s["worker"],s["turn"],state).with_suffix(".review.json")
