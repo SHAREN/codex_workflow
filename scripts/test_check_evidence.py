@@ -1,0 +1,320 @@
+"""Focused tests for portable check-result evidence."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "codex_workflow"
+sys.path.insert(0, str(PACKAGE))
+
+from runtime import check_evidence as evidence
+
+
+def git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+class CheckEvidenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        base = Path(self.temporary.name)
+        self.root = base / "project"
+        self.root.mkdir()
+        self.evidence_dir = self.root / ".task" / "check-evidence"
+        self.log_path = self.root / ".task" / "logs" / "unit.log"
+        self.outside = base / "external-input.txt"
+        self.outside.write_text("external-v1\n", encoding="utf-8")
+        (self.root / "source.txt").write_text("source-v1\n", encoding="utf-8")
+        self.script = self.root / "check.py"
+        self.script.write_text("print('check passed')\n", encoding="utf-8")
+        git(self.root, "init", "-q")
+        git(self.root, "config", "user.name", "Evidence Test")
+        git(self.root, "config", "user.email", "evidence-test@example.invalid")
+        git(self.root, "add", "source.txt", "check.py")
+        git(self.root, "commit", "-m", "baseline")
+        self.command = [sys.executable, "-B", str(self.script)]
+
+    def _args(
+        self,
+        *,
+        command: list[str] | None = None,
+        check: str = "unit",
+        inputs: list[Path] | None = None,
+        tool_versions: list[str] | None = None,
+        dependencies: list[str] | None = None,
+        env: list[str] | None = None,
+        sensitive_env: list[str] | None = None,
+        complete: bool = True,
+        fresh: bool = False,
+    ) -> argparse.Namespace:
+        return argparse.Namespace(
+            root=self.root,
+            evidence_dir=self.evidence_dir,
+            check=check,
+            input=inputs or [],
+            tool_version=tool_versions or [f"python={platform.python_version()}"],
+            dependency=dependencies or [],
+            env=env or [],
+            sensitive_env=sensitive_env or [],
+            inputs_complete=complete,
+            log=self.log_path,
+            command=command or self.command,
+            fresh_required=fresh,
+        )
+
+    def _run(self, **kwargs):
+        record, path, status = evidence.run_check(self._args(**kwargs))
+        return record, path, status
+
+    def _inspect(self, **kwargs):
+        return evidence.inspect_check(self._args(**kwargs))
+
+    def _cli(
+        self,
+        action: str,
+        *,
+        environment: dict[str, str] | None = None,
+        tool_version: str = f"python={platform.python_version()}",
+        dependency: str = "checker=1.0",
+        fresh: bool = False,
+    ) -> tuple[dict[str, object], int]:
+        command = [
+            sys.executable,
+            "-B",
+            str(PACKAGE / "runtime" / "check_evidence.py"),
+            action,
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--check",
+            "environment",
+            "--root",
+            str(self.root),
+            "--inputs-complete",
+            "--tool-version",
+            tool_version,
+            "--dependency",
+            dependency,
+            "--input",
+            str(self.outside),
+            "--env",
+            "WF8_TEST_ENV",
+        ]
+        if action == "run":
+            command.extend(["--log", str(self.log_path)])
+        if fresh:
+            command.append("--fresh-required")
+        command.extend(["--", *self.command])
+        child_environment = os.environ.copy()
+        child_environment.update(environment or {"WF8_TEST_ENV": "first"})
+        completed = subprocess.run(
+            command,
+            cwd=self.root,
+            env=child_environment,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return json.loads(completed.stdout), completed.returncode
+
+    def test_unchanged_inputs_reuse_result_and_expose_record_and_log(self) -> None:
+        record, path, status = self._run()
+
+        self.assertEqual(status, 0)
+        self.assertEqual(record["outcome"], "passed")
+        self.assertEqual(record["revision"], git(self.root, "rev-parse", "HEAD"))
+        self.assertTrue(record["stable_during_run"])
+        self.assertTrue(record["reusable"])
+        self.assertEqual(record["log"]["lines"], 1)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["check"], "unit")
+
+        result = self._inspect()
+        self.assertEqual(result["decision"], "reuse")
+        self.assertEqual(result["prior"]["path"], path.relative_to(self.root).as_posix())
+        self.assertEqual(result["prior"]["outcome"], "passed")
+        self.assertEqual(result["prior"]["log"]["path"], self.log_path.relative_to(self.root).as_posix())
+
+    def test_changed_tracked_and_new_files_invalidate_the_result(self) -> None:
+        self._run()
+
+        (self.root / "source.txt").write_text("source-v2\n", encoding="utf-8")
+        self.assertEqual(self._inspect()["decision"], "run")
+        (self.root / "source.txt").write_text("source-v1\n", encoding="utf-8")
+        self.assertEqual(self._inspect()["decision"], "reuse")
+
+        (self.root / "new-input.txt").write_text("new\n", encoding="utf-8")
+        result = self._inspect()
+        self.assertEqual(result["decision"], "run")
+        self.assertIn(
+            "new-input.txt",
+            [change["path"] for change in result["changed_files"]],
+        )
+
+    def test_external_input_tool_dependency_and_environment_changes_invalidate(self) -> None:
+        record, status = self._cli("run")
+        self.assertEqual(status, 0)
+        self.assertEqual(record["outcome"], "passed")
+        self.assertEqual(self._cli("inspect")[0]["decision"], "reuse")
+        self.assertEqual(
+            self._cli("inspect", tool_version="python=3.13.4")[0]["decision"],
+            "run",
+        )
+        self.assertEqual(
+            self._cli("inspect", dependency="checker=2.0")[0]["decision"],
+            "run",
+        )
+
+        self.outside.write_text("external-v2\n", encoding="utf-8")
+        self.assertEqual(self._cli("inspect")[0]["decision"], "run")
+        self.assertEqual(
+            self._cli(
+                "inspect", environment={"WF8_TEST_ENV": "second"}
+            )[0]["decision"],
+            "run",
+        )
+
+    def test_input_change_during_run_marks_result_unstable(self) -> None:
+        mutator = self.root / "mutate.py"
+        mutator.write_text(
+            "from pathlib import Path\n"
+            "Path('source.txt').write_text('source-during-check\\\\n', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        command = [sys.executable, "-B", str(mutator)]
+
+        record, _path, status = self._run(command=command)
+
+        self.assertEqual(status, evidence.UNSTABLE_EXIT_CODE)
+        self.assertFalse(record["stable_during_run"])
+        self.assertEqual(record["outcome"], "unstable")
+        self.assertFalse(record["reusable"])
+        self.assertEqual(self._inspect(command=command)["decision"], "run")
+
+    def test_log_and_evidence_outputs_do_not_change_directory_input(self) -> None:
+        record, _path, status = self._run(inputs=[self.root])
+
+        self.assertEqual(status, 0)
+        self.assertTrue(record["stable_during_run"])
+        self.assertTrue(record["reusable"])
+
+    def test_log_output_cannot_hide_a_tracked_input(self) -> None:
+        args = self._args()
+        args.log = self.root / "source.txt"
+
+        with self.assertRaisesRegex(evidence.EvidenceError, "overlaps a tracked input"):
+            evidence.run_check(args)
+
+        self.assertEqual(
+            (self.root / "source.txt").read_text(encoding="utf-8"), "source-v1\n"
+        )
+
+    def test_mandatory_fresh_check_always_requests_a_run(self) -> None:
+        _record, status = self._cli("run")
+        self.assertEqual(status, 0)
+
+        result, status = self._cli("inspect", fresh=True)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(result["decision"], "run")
+        self.assertEqual(result["reason"], "a fresh result is required")
+        self.assertTrue(result["prior"]["path"])
+
+    def test_failure_result_is_reusable_as_diagnostic_evidence(self) -> None:
+        failing = self.root / "fail.py"
+        failing.write_text("raise SystemExit(7)\n", encoding="utf-8")
+        command = [sys.executable, "-B", str(failing)]
+
+        record, _path, status = self._run(command=command, check="failure")
+
+        self.assertEqual(status, 7)
+        self.assertEqual(record["outcome"], "failed")
+        result = self._inspect(command=command, check="failure")
+        self.assertEqual(result["decision"], "reuse")
+        self.assertEqual(result["prior"]["exit_code"], 7)
+
+    def test_incomplete_or_redacted_inputs_never_allow_reuse(self) -> None:
+        record, _path, _status = self._run(complete=False)
+        self.assertFalse(record["reusable"])
+        self.assertEqual(self._inspect(complete=False)["decision"], "run")
+
+        for check, secret, suffix in (
+            ("redacted-flag", "sentinel-secret-value", ["--api-token=sentinel-secret-value"]),
+            (
+                "redacted-header",
+                "sentinel-header-value",
+                ["--header", "Authorization: Bearer sentinel-header-value"],
+            ),
+        ):
+            with self.subTest(check=check):
+                command = [*self.command, *suffix]
+                record, path, _status = self._run(command=command, check=check)
+                serialized = path.read_text(encoding="utf-8")
+                self.assertNotIn(secret, serialized)
+                self.assertTrue(record["command_redacted"])
+                self.assertFalse(record["reusable"])
+                self.assertEqual(
+                    self._inspect(command=command, check=check)["decision"], "run"
+                )
+
+    def test_sensitive_environment_is_not_saved_and_disables_reuse(self) -> None:
+        secret = "environment-secret-value"
+        args = [
+            sys.executable,
+            "-B",
+            str(PACKAGE / "runtime" / "check_evidence.py"),
+            "run",
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--check",
+            "secret-environment",
+            "--root",
+            str(self.root),
+            "--tool-version",
+            f"python={platform.python_version()}",
+            "--sensitive-env",
+            "WF8_SECRET_VALUE",
+            "--log",
+            str(self.log_path),
+            "--inputs-complete",
+            "--",
+            *self.command,
+        ]
+        child_environment = os.environ.copy()
+        child_environment["WF8_SECRET_VALUE"] = secret
+        completed = subprocess.run(
+            args,
+            cwd=self.root,
+            env=child_environment,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0)
+        result = json.loads(completed.stdout)
+        path = self.root / result["record"]
+        record = json.loads(path.read_text(encoding="utf-8"))
+        serialized = path.read_text(encoding="utf-8")
+
+        self.assertNotIn(secret, serialized)
+        self.assertFalse(record["reusable"])
+        self.assertEqual(result["reusable"], False)
+
+
+if __name__ == "__main__":
+    unittest.main()

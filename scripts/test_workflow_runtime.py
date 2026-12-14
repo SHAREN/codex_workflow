@@ -690,6 +690,8 @@ class ReleaseTests(unittest.TestCase):
     def test_archive_verification_runs_the_full_package_validator(self) -> None:
         cases = (
             ("operate/user_AGENTS.md", "archive is missing"),
+            ("operate/check_evidence.md", "archive is missing"),
+            ("runtime/check_evidence.py", "archive is missing"),
             ("agent_lifecycle.md", "archive is missing"),
             ("project_docs/project_diary.md", "workflow package validation failed"),
         )
@@ -697,6 +699,17 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(missing=missing):
                 with self.assertRaisesRegex(PackageReleaseError, error):
                     verify_archive(self._archive_without(missing))
+
+    def test_package_layout_requires_check_evidence_files(self) -> None:
+        for missing in ("operate/check_evidence.md", "runtime/check_evidence.py"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "codex_workflow"
+                shutil.copytree(PACKAGE, root)
+                (root / missing).unlink()
+                with self.assertRaisesRegex(
+                    ValidationError, "package runtime files missing"
+                ):
+                    PackageLayout.resolve(root)
 
     def test_archive_verification_rejects_duplicate_members(self) -> None:
         archive = self._archive_without("not-present")

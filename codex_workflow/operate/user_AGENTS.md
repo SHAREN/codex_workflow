@@ -35,6 +35,12 @@ Use the existing scratch registry and cleanup process where available.
 Keep logs through diagnosis and acceptance, then remove temporary copies
 according to the project's retention rules.
 
+Use runtime/check_evidence.py for portable, input-bound check records as
+documented in the installed workflow's operate/check_evidence.md. Reuse a
+result only when its recorded inputs still match; incomplete or unstable
+evidence requires another run. Mandatory fresh checks still run even when an
+earlier record passed.
+
 ## Route Selection
 
 Select one route: **Light** works directly with minimal context;
