@@ -19,6 +19,7 @@ import uuid
 
 SCHEMA_VERSION = 1
 UNSTABLE_EXIT_CODE = 3
+GATE_BLOCKED_EXIT_CODE = 4
 CHECK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}\Z")
 VERSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 SENSITIVE_NAME = re.compile(
@@ -513,6 +514,9 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
     command, command_redacted = _safe_command(args.command)
     if not args.command:
         raise EvidenceError("a command is required after --")
+    blocked_exit_code = getattr(args, "blocked_exit_code", None)
+    if blocked_exit_code is not None and not 1 <= blocked_exit_code <= 255:
+        raise EvidenceError("blocked exit code must be between 1 and 255")
     tool_versions = _parse_versions(args.tool_version, "tool version")
     if not tool_versions:
         raise EvidenceError("at least one --tool-version is required")
@@ -599,6 +603,9 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
         if not stable
         else "passed"
         if completed.returncode == 0
+        else "blocked"
+        if blocked_exit_code is not None
+        and completed.returncode == blocked_exit_code
         else "failed"
     )
     log_info: dict[str, object] | None = None
@@ -630,6 +637,7 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
         "command_redacted": command_redacted,
         "command": command,
         "exit_code": completed.returncode,
+        "blocked_exit_code": blocked_exit_code,
         "outcome": outcome,
         "reusable": stable and coverage_complete,
         "log": log_info,
@@ -649,6 +657,9 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
     command, command_redacted = _safe_command(args.command)
     if not args.command:
         raise EvidenceError("a command is required after --")
+    blocked_exit_code = getattr(args, "blocked_exit_code", None)
+    if blocked_exit_code is not None and not 1 <= blocked_exit_code <= 255:
+        raise EvidenceError("blocked exit code must be between 1 and 255")
     tool_versions = _parse_versions(args.tool_version, "tool version")
     if not tool_versions:
         raise EvidenceError("at least one --tool-version is required")
@@ -742,8 +753,14 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
     elif command != latest.get("command"):
         reason = "command changed"
         decision = "run"
+    elif blocked_exit_code != latest.get("blocked_exit_code"):
+        reason = "blocked exit-code policy changed"
+        decision = "run"
     elif current["input_fingerprint"] != latest.get("input_fingerprint_after"):
         reason = "code, dependency, tool, or environment inputs changed"
+        decision = "run"
+    elif latest.get("outcome") == "blocked":
+        reason = "the prior check was blocked and must be retried"
         decision = "run"
     else:
         reason = "inputs match the recorded result"
@@ -766,6 +783,128 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _record_current(
+    root: Path, evidence_dir: Path, record: dict[str, object]
+) -> tuple[bool, str]:
+    if (
+        record.get("outcome") != "passed"
+        or record.get("reusable") is not True
+        or record.get("stable_during_run") is not True
+        or record.get("coverage_complete") is not True
+        or record.get("command_redacted") is True
+    ):
+        outcome = record.get("outcome")
+        return False, f"latest result is {outcome}"
+
+    inputs = record.get("inputs")
+    if not isinstance(inputs, dict):
+        return False, "recorded input details are unavailable"
+    command = inputs.get("command")
+    explicit_inputs = inputs.get("explicit_inputs")
+    environment = inputs.get("environment")
+    tool_versions = inputs.get("tool_versions")
+    dependencies = inputs.get("dependency_versions")
+    if (
+        not isinstance(command, list)
+        or not all(isinstance(item, str) for item in command)
+        or not isinstance(explicit_inputs, list)
+        or not isinstance(environment, dict)
+        or not isinstance(tool_versions, list)
+        or not isinstance(dependencies, list)
+    ):
+        return False, "recorded input details are incomplete"
+    if not all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and isinstance(entry.get("version"), str)
+        for entry in [*tool_versions, *dependencies]
+    ):
+        return False, "recorded tool or dependency versions are invalid"
+    declared = environment.get("declared")
+    sensitive = environment.get("sensitive_presence_only")
+    if (
+        not isinstance(declared, dict)
+        or not all(isinstance(name, str) for name in declared)
+        or not isinstance(sensitive, dict)
+        or not all(isinstance(name, str) for name in sensitive)
+    ):
+        return False, "recorded environment details are invalid"
+    input_paths: list[Path] = []
+    for entry in explicit_inputs:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return False, "recorded external input paths are invalid"
+        path = Path(entry["path"])
+        input_paths.append(path if path.is_absolute() else root / path)
+
+    log_path: Path | None = None
+    log = record.get("log")
+    if isinstance(log, dict) and isinstance(log.get("path"), str):
+        saved_path = Path(log["path"])
+        log_path = saved_path if saved_path.is_absolute() else root / saved_path
+    outputs = [log_path] if log_path is not None else []
+    _validate_output_paths(root, evidence_dir, outputs)
+    current = _snapshot(
+        root,
+        command,
+        input_paths,
+        [dict(entry) for entry in tool_versions],
+        [dict(entry) for entry in dependencies],
+        list(declared),
+        list(sensitive),
+        True,
+        [evidence_dir, *outputs],
+    )
+    if current["input_fingerprint"] != record.get("input_fingerprint_after"):
+        return False, "code, dependency, tool, or environment inputs changed"
+    return True, "inputs match the recorded result"
+
+
+def gate_check(args: argparse.Namespace) -> tuple[dict[str, object], int]:
+    root = _git_root(args.root.expanduser().resolve(strict=False))
+    evidence_dir = args.evidence_dir.expanduser().resolve(strict=False)
+    if not args.checks or len(set(args.checks)) != len(args.checks):
+        raise EvidenceError("at least one unique required check is needed")
+
+    results: list[dict[str, object]] = []
+    for check in args.checks:
+        if not CHECK_NAME.fullmatch(check):
+            raise EvidenceError("check name must be a short non-sensitive identifier")
+        records = _record_files(evidence_dir, check)
+        if not records:
+            results.append(
+                {"check": check, "status": "missing", "reason": "no evidence"}
+            )
+            continue
+        _finished_at, path, record = records[-1]
+        current, reason = _record_current(root, evidence_dir, record)
+        outcome = record.get("outcome")
+        status = (
+            "passed"
+            if current
+            else outcome
+            if outcome in {"blocked", "failed", "unstable"}
+            else "stale"
+        )
+        results.append(
+            {
+                "check": check,
+                "status": status,
+                "reason": reason,
+                "record": _display_path(path, root),
+                "exit_code": record.get("exit_code"),
+                "log": record.get("log"),
+            }
+        )
+    complete = all(result["status"] == "passed" for result in results)
+    return (
+        {
+            "status": "complete" if complete else "blocked",
+            "checks": results,
+        },
+        0 if complete else GATE_BLOCKED_EXIT_CODE,
+    )
+
+
 def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--check", required=True)
@@ -775,6 +914,7 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dependency", action="append", default=[])
     parser.add_argument("--env", action="append", default=[])
     parser.add_argument("--sensitive-env", action="append", default=[])
+    parser.add_argument("--blocked-exit-code", type=int)
     parser.add_argument(
         "--inputs-complete",
         action="store_true",
@@ -794,8 +934,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     _add_common_arguments(inspect_parser)
     inspect_parser.add_argument("--fresh-required", action="store_true")
+    gate_parser = actions.add_parser(
+        "gate", help="block acceptance until required checks have current passing evidence"
+    )
+    gate_parser.add_argument("--evidence-dir", type=Path, required=True)
+    gate_parser.add_argument("--root", type=Path, default=Path.cwd())
+    gate_parser.add_argument("--check", dest="checks", action="append", required=True)
     args = parser.parse_args(argv)
-    if args.command and args.command[0] == "--":
+    if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
     try:
         if args.action == "run":
@@ -819,6 +965,10 @@ def main(argv: list[str] | None = None) -> int:
                     sort_keys=True,
                 )
             )
+            return status
+        if args.action == "gate":
+            result, status = gate_check(args)
+            print(json.dumps(result, ensure_ascii=False, sort_keys=True))
             return status
         result = inspect_check(args)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
