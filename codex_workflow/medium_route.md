@@ -1,6 +1,7 @@
 # Medium Route
 
 Use after Medium is selected under `AGENTS.md`.
+Reuse guidance while scope and source stay stable; refresh changed or uncertain sections and honor mandatory reads.
 Before using workers, read `~/.codex/codex_workflow/agent_lifecycle.md` and apply
 its shared worker brief, capacity, queue, reuse, and release rules.
 
