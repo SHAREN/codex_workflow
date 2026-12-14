@@ -2,7 +2,7 @@
 
 Use after Heavy is selected under `AGENTS.md`.
 Before using workers, read `~/.codex/codex_workflow/agent_lifecycle.md` and apply
-its shared capacity, queue, reuse, and release rules.
+its shared worker brief, capacity, queue, reuse, and release rules.
 
 ## Main Role and Optimization Target
 
