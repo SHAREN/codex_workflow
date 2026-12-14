@@ -34,6 +34,32 @@ agents including the main (2026-10-21), leaving at most three worker turns.
   If required roles cannot fit and slots cannot be released, report that
   capability blocker before starting work that depends on them.
 
+## Worker Briefs
+
+Before dispatch, the main agent writes the brief itself without calling a
+separate model. Use the role's existing capsule. Make each new assignment
+self-contained for a less experienced worker with no prior conversation.
+Remove stale, unrelated, and repeated details. Let the task determine length.
+
+1. State the current goal, user corrections, applicable constraints, and what
+   the worker owns and must leave untouched.
+2. Give the verified starting state, precise references, and relevant checks
+   already passed with their input versions. Distinguish open questions from
+   established facts. For long or high-output checks, pass relevant log
+   references and the applicable Diagnostic Logs rules from `~/.codex/AGENTS.md`
+   to any worker that lacks them.
+3. Give ordered steps and the expected result of each. Explain how to judge
+   success and who owns any remaining checks. Leave role-specific choices to
+   the worker.
+4. Tell the worker to stop the affected step and flag the missing input if
+   it cannot obtain required information within scope. Request a concise
+   report with Task ID, outcome, evidence references, check results, and gaps.
+
+For Archivist assignments, the context rules in `archivist.md` and the
+installation guide take precedence. Otherwise default to `fork_turns="none"`.
+Use `fork_turns="all"` only when you can name essential context the brief and
+references cannot convey and sharing it preserves worker independence.
+
 ## Dispatch and Release
 
 1. Keep a compact working queue of Task IDs, role, ownership, dependencies,
