@@ -41,6 +41,12 @@ separate model. Use the role's existing capsule. Make each new assignment
 self-contained for a less experienced worker with no prior conversation.
 Remove stale, unrelated, and repeated details. Let the task determine length.
 
+For a continuation, send only changed task context and relevant evidence. For a
+new or replacement worker, include applicable rules inline if it cannot access
+their source; do not paste entire guides. Pass user corrections immediately and
+verify only affected rules after a source change or context loss. Preserve
+explicit intake and fresh checks.
+
 1. State the current goal, user corrections, applicable constraints, and what
    the worker owns and must leave untouched.
 2. Give the verified starting state, precise references, and relevant checks
