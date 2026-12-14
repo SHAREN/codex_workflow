@@ -54,3 +54,34 @@ keep any log in the task's approved scratch area, sanitize it before sharing,
 and provide only the short summary and record/log links to the next agent.
 Records support review and handoff; they do not replace independent acceptance
 or mandatory fresh checks.
+
+## Separate tests from cleanup
+
+Record tests before cleaning temporary outputs. Keep the evidence directory and
+logs outside any profile or scratch directory that cleanup may remove; the
+evidence directory is excluded from the input fingerprint. For browser tests,
+use a dedicated task-owned profile, close the Playwright context/browser
+normally, and only close processes started by that test. Never stop another
+process to release a profile.
+
+Run tests and cleanup as separate checks:
+
+    python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check browser-tests --root . --inputs-complete --tool-version python=3.13 --log .task/check-evidence/browser-tests.log -- python -m unittest discover -s tests
+    python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check browser-cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 --log .task/check-evidence/browser-cleanup.log -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check browser-tests --check browser-cleanup
+
+The cleanup command must return 0 after cleanup, and may use the declared
+**--blocked-exit-code** when an owned temporary file is still in use. Its exact
+diagnostic stays in the cleanup log and its record is marked **blocked**.
+**gate** returns 4 with status **blocked** until every required check has a
+current, stable, complete passing record. It only reads evidence; it does not
+delete files or terminate processes.
+
+When resuming, inspect each result with the same inputs and command (including
+the same **--blocked-exit-code** for cleanup). If the test result returns
+**reuse**, keep it. A blocked cleanup result always returns **run** from
+**inspect**, so retry cleanup without rerunning current tests. If inputs
+changed, rerun the affected check. Use **--fresh-required** for any mandatory
+fresh check even when its prior record matches. Run **gate** again after
+cleanup; changed code or incomplete/stale evidence keeps overall acceptance
+blocked.

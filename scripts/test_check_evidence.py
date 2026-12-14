@@ -63,6 +63,8 @@ class CheckEvidenceTests(unittest.TestCase):
         sensitive_env: list[str] | None = None,
         complete: bool = True,
         fresh: bool = False,
+        blocked_exit_code: int | None = None,
+        log_path: Path | None = None,
     ) -> argparse.Namespace:
         return argparse.Namespace(
             root=self.root,
@@ -74,9 +76,10 @@ class CheckEvidenceTests(unittest.TestCase):
             env=env or [],
             sensitive_env=sensitive_env or [],
             inputs_complete=complete,
-            log=self.log_path,
+            log=log_path or self.log_path,
             command=command or self.command,
             fresh_required=fresh,
+            blocked_exit_code=blocked_exit_code,
         )
 
     def _run(self, **kwargs):
@@ -94,6 +97,10 @@ class CheckEvidenceTests(unittest.TestCase):
         tool_version: str = f"python={platform.python_version()}",
         dependency: str = "checker=1.0",
         fresh: bool = False,
+        check: str = "environment",
+        check_command: list[str] | None = None,
+        blocked_exit_code: int | None = None,
+        log_path: Path | None = None,
     ) -> tuple[dict[str, object], int]:
         command = [
             sys.executable,
@@ -103,7 +110,7 @@ class CheckEvidenceTests(unittest.TestCase):
             "--evidence-dir",
             str(self.evidence_dir),
             "--check",
-            "environment",
+            check,
             "--root",
             str(self.root),
             "--inputs-complete",
@@ -117,16 +124,41 @@ class CheckEvidenceTests(unittest.TestCase):
             "WF8_TEST_ENV",
         ]
         if action == "run":
-            command.extend(["--log", str(self.log_path)])
+            command.extend(["--log", str(log_path or self.log_path)])
+        if blocked_exit_code is not None:
+            command.extend(["--blocked-exit-code", str(blocked_exit_code)])
         if fresh:
             command.append("--fresh-required")
-        command.extend(["--", *self.command])
+        command.extend(["--", *(check_command or self.command)])
         child_environment = os.environ.copy()
         child_environment.update(environment or {"WF8_TEST_ENV": "first"})
         completed = subprocess.run(
             command,
             cwd=self.root,
             env=child_environment,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return json.loads(completed.stdout), completed.returncode
+
+    def _gate_cli(self, *checks: str) -> tuple[dict[str, object], int]:
+        command = [
+            sys.executable,
+            "-B",
+            str(PACKAGE / "runtime" / "check_evidence.py"),
+            "gate",
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--root",
+            str(self.root),
+        ]
+        for check in checks:
+            command.extend(["--check", check])
+        completed = subprocess.run(
+            command,
+            cwd=self.root,
+            env={**os.environ, "WF8_TEST_ENV": "first"},
             capture_output=True,
             check=False,
             text=True,
@@ -247,6 +279,101 @@ class CheckEvidenceTests(unittest.TestCase):
         result = self._inspect(command=command, check="failure")
         self.assertEqual(result["decision"], "reuse")
         self.assertEqual(result["prior"]["exit_code"], 7)
+
+    def test_blocked_cleanup_preserves_tests_and_blocks_acceptance_until_retry(self) -> None:
+        test_log = self.evidence_dir / "logs" / "browser-tests.log"
+        test_record, _path, test_status = self._run(
+            check="browser-tests", log_path=test_log
+        )
+        self.assertEqual(test_status, 0)
+        self.assertEqual(test_record["outcome"], "passed")
+
+        cleanup_script = self.outside
+        cleanup_script.write_text(
+            "print('cleanup blocked: synthetic profile is busy')\n"
+            "raise SystemExit(75)\n",
+            encoding="utf-8",
+        )
+        cleanup_command = [sys.executable, "-B", str(cleanup_script)]
+        cleanup_log = self.evidence_dir / "logs" / "browser-cleanup.log"
+        cleanup_result, cleanup_status = self._cli(
+            "run",
+            check="browser-cleanup",
+            check_command=cleanup_command,
+            blocked_exit_code=75,
+            log_path=cleanup_log,
+        )
+        cleanup_record = json.loads(
+            (self.root / cleanup_result["record"]).read_text(encoding="utf-8")
+        )
+
+        self.assertEqual(cleanup_status, 75)
+        self.assertEqual(cleanup_record["outcome"], "blocked")
+        self.assertIn(
+            "cleanup blocked: synthetic profile is busy",
+            cleanup_log.read_text(encoding="utf-8"),
+        )
+        gate, gate_status = self._gate_cli("browser-tests", "browser-cleanup")
+        self.assertEqual(gate_status, evidence.GATE_BLOCKED_EXIT_CODE)
+        self.assertEqual(gate["status"], "blocked")
+        self.assertEqual(
+            [item["status"] for item in gate["checks"]], ["passed", "blocked"]
+        )
+
+        test_inspection = self._inspect(
+            check="browser-tests", log_path=test_log
+        )
+        cleanup_inspection = evidence.inspect_check(
+            self._args(
+                check="browser-cleanup",
+                command=cleanup_command,
+                inputs=[cleanup_script],
+                blocked_exit_code=75,
+                log_path=cleanup_log,
+            )
+        )
+        self.assertEqual(test_inspection["decision"], "reuse")
+        self.assertEqual(cleanup_inspection["decision"], "run")
+        self.assertEqual(cleanup_inspection["prior"]["outcome"], "blocked")
+
+        cleanup_script.write_text(
+            "print('cleanup complete')\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            evidence.inspect_check(
+                self._args(
+                    check="browser-cleanup",
+                    command=cleanup_command,
+                    inputs=[cleanup_script],
+                    blocked_exit_code=75,
+                    log_path=cleanup_log,
+                )
+            )["decision"],
+            "run",
+        )
+        _cleanup_result, cleanup_status = self._cli(
+            "run",
+            check="browser-cleanup",
+            check_command=cleanup_command,
+            blocked_exit_code=75,
+            log_path=cleanup_log,
+        )
+        self.assertEqual(cleanup_status, 0)
+        gate, gate_status = self._gate_cli("browser-tests", "browser-cleanup")
+        self.assertEqual(gate_status, 0)
+        self.assertEqual(gate["status"], "complete")
+
+    def test_gate_requires_current_passing_results(self) -> None:
+        self._run(check="unit")
+        gate, status = self._gate_cli("unit")
+        self.assertEqual(status, 0)
+        self.assertEqual(gate["status"], "complete")
+
+        (self.root / "source.txt").write_text("source-changed\n", encoding="utf-8")
+        gate, status = self._gate_cli("unit")
+        self.assertEqual(status, evidence.GATE_BLOCKED_EXIT_CODE)
+        self.assertEqual(gate["checks"][0]["status"], "stale")
 
     def test_incomplete_or_redacted_inputs_never_allow_reuse(self) -> None:
         record, _path, _status = self._run(complete=False)
