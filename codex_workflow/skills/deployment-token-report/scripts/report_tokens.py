@@ -534,13 +534,16 @@ def profile_deployment(
                     observed_end = observed
 
             if _is_token_count_record(record):
-                selected.append(
-                    {
-                        "timestamp": raw_timestamp,
-                        "type": "event_msg",
-                        "payload": record.get("payload"),
-                    }
-                )
+                token_event = {
+                    "timestamp": raw_timestamp,
+                    "type": "event_msg",
+                    "payload": record.get("payload"),
+                }
+                for key in ("event_id", "record_id"):
+                    value = record.get(key)
+                    if isinstance(value, str) and value:
+                        token_event[key] = value
+                selected.append(token_event)
                 continue
             call = _tool_call(record)
             if call is not None:

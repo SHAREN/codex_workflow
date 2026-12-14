@@ -262,6 +262,29 @@ class DeploymentTokenReportTests(unittest.TestCase):
             self.assertEqual(worker["inherited_input_tokens"], 100)
             self.assertEqual(worker["possible_inherited_token_events"], 0)
 
+    def test_outer_event_ids_survive_projection_for_retimestamped_copies(self) -> None:
+        for id_field in ("event_id", "record_id"):
+            with self.subTest(id_field=id_field), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                parent_event = token_event(START, 100)
+                child_event = token_event("2026-12-15T00:00:02Z", 100)
+                parent_event[id_field] = "outer-usage-1"
+                child_event[id_field] = "outer-usage-1"
+                write_session(root, "root", START, [parent_event])
+                write_session(
+                    root,
+                    "worker",
+                    "2026-12-15T00:00:01Z",
+                    [child_event],
+                    parent="root",
+                    role="worker",
+                )
+                result = profile(root)
+                worker = next(row for row in result["agents"] if row["agent"] == "worker")
+                self.assertEqual(worker["own_input_tokens"], 0)
+                self.assertEqual(worker["inherited_input_tokens"], 100)
+                self.assertEqual(worker["possible_inherited_token_events"], 0)
+
     def test_profile_flag_emits_machine_readable_summary(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
