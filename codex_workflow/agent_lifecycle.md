@@ -96,6 +96,44 @@ If repair is needed after closing the Executor, recreate the same role
 with its task capsule, current state, and failure evidence; do the same for a
 closed Tester on recheck. Worker identity retention must not block progress.
 
+## Long-running command waits
+
+Treat a running command as one process with one retained session ID. If its
+runtime fits the foreground tool window, keep it attached and set the initial
+yield to the longest safe duration allowed by the current tool schema. If the
+tool returns a session ID, continue waiting on that same ID. Prefer an exit
+notification when the interface provides one; otherwise use one appropriately
+long wait, bounded by the command's real deadline and the tool's limit. Set the
+outer tool-request timeout long enough to cover the selected inner wait. A
+longer wait returns early when output or process exit arrives, so it preserves
+early error handling. Do not relaunch the command or send repeated short empty
+`write_stdin` polls. No output is not evidence that the process failed or
+stopped.
+
+For example, start the command once with the longest safe initial yield accepted
+by the current `exec_command` schema. If it returns a session ID, use that exact
+ID with the longest safe empty wait accepted by `write_stdin`:
+
+```text
+exec_command({cmd: COMMAND, yield_time_ms: EXEC_COMMAND_LIMIT})
+write_stdin({session_id: RETURNED_SESSION_ID, chars: "",
+             yield_time_ms: WRITE_STDIN_LIMIT})
+```
+
+Interpret the final result, not an empty wait window:
+
+| Result | Interface evidence | Action |
+| --- | --- | --- |
+| Success | Final exit code is `0`. | Continue with the result. |
+| Failure | Final exit code is nonzero, with command output. | Preserve and report the failure. |
+| Wait limit | The same session ID remains and there is no exit code. | Wait again or cancel through that session; do not relaunch the command. |
+
+Only call it a command timeout when the command itself reports one. Keep an
+interactive session attached and send needed input through it. `wait_agent` is
+for workers, not shell processes. Use the matching wait for each handle:
+`write_stdin` for a unified-exec session ID, `functions.wait` for a still-running
+`functions.exec` cell ID, and `wait_agent` for a worker ID.
+
 ## External merge and release waits
 
 For a project with an enabled Mergify integration, bind only the owning task's
