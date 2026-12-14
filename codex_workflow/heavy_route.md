@@ -1,15 +1,9 @@
 # Heavy Route
 
 Use after Heavy is selected under `AGENTS.md`.
+Reuse guidance while scope and source stay stable; refresh changed or uncertain sections and honor mandatory reads.
 Before using workers, read `~/.codex/codex_workflow/agent_lifecycle.md` and apply
 its shared worker brief, capacity, queue, reuse, and release rules.
-
-## Instruction Reuse
-
-Reuse applicable instructions across turns while scope and source versions stay
-stable. Apply user corrections immediately; for a source change or uncertain
-rule, verify the source and reread only its affected section. Keep required
-intake and fresh checks.
 
 ## Main Role and Optimization Target
 
