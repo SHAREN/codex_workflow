@@ -106,6 +106,8 @@ def parse_args() -> argparse.Namespace:
 
     from runtime.merge_tasks import register_parser
     register_parser(commands)
+    from runtime.task_status import register_parser as register_task_status_parser
+    register_task_status_parser(commands)
     return parser.parse_args()
 
 
@@ -221,6 +223,9 @@ def main() -> int:
     try:
         if args.command == "merge-task":
             from runtime.merge_tasks import run
+            return run(args)
+        if args.command == "task-status":
+            from runtime.task_status import run
             return run(args)
         runtime, project = _paths(args)
         if args.command == "version":

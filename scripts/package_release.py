@@ -293,6 +293,7 @@ def _verify_member_names(names: Iterable[str]) -> list[str]:
         f"{PACKAGE_DIR_NAME}/operate/version.md",
         f"{PACKAGE_DIR_NAME}/operate/remove.md",
         f"{PACKAGE_DIR_NAME}/operate/check_evidence.md",
+        f"{PACKAGE_DIR_NAME}/operate/task_status.md",
         f"{PACKAGE_DIR_NAME}/archivist.md",
         f"{PACKAGE_DIR_NAME}/agent_lifecycle.md",
         f"{PACKAGE_DIR_NAME}/runtime/workflow.py",
@@ -310,6 +311,7 @@ def _verify_member_names(names: Iterable[str]) -> list[str]:
         f"{PACKAGE_DIR_NAME}/runtime/release.py",
         f"{PACKAGE_DIR_NAME}/runtime/runtime_ops.py",
         f"{PACKAGE_DIR_NAME}/runtime/transaction.py",
+        f"{PACKAGE_DIR_NAME}/runtime/task_status.py",
     }
     required.update(
         f"{PACKAGE_DIR_NAME}/agents/{worker}.toml" for worker in BUILTIN_WORKERS
