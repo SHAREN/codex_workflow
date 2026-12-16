@@ -4,6 +4,12 @@ Generated locally with `report_tokens.py --profile` from a synthetic parent and 
 
 The wait total is the overlap-aware union of the parent and worker wait intervals. Compaction is a point marker in this sample, so its duration is unavailable. The same command name and arguments use distinct call IDs for real invocations; the report counts those IDs and keeps inherited calls separate.
 
+The standard six-column report, with or without `--profile-output`, uses the same own usage as `--profile`: 100 input tokens for the main agent and 50 for the two workers. Raw input remains available in the profile. These are local journal measurements, not billing or quota figures.
+
+The regression suite also covers a partial copy: the parent records 40 and 100 input tokens, and a child replays the second event with a new timestamp before adding 20. A matching stable ID and compatible event recorded in the ancestor before the fork give 260 raw and 160 own. Without the ID, the partial match stays at 260 own with an ambiguity warning. The ID-free exception is an exact, unchanged parent prefix recorded strictly before the child existed. Sibling-only matches and ID collisions are not evidence of inheritance. Confirmed redeliveries and ambiguous history do not establish a counter-reset baseline.
+
+Run the synthetic CLI and profile regressions with `python -B -m unittest discover -s scripts -p "test_deployment_token*.py"`.
+
 ```text
 # Local deployment profile
 

@@ -313,6 +313,92 @@ class DeploymentTokenReportTests(unittest.TestCase):
             self.assertEqual(result["deployment_id"], "synthetic-test")
             self.assertEqual(result["totals"]["own_input_tokens"], 7)
 
+    def test_descendant_replays_require_an_eligible_source_on_the_same_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fork = "2026-12-15T00:00:01Z"
+            later = "2026-12-15T00:00:02Z"
+            grandchild = "2026-12-15T00:00:03Z"
+            original = token_event(START, 100, event_id="original")
+            post_fork = token_event(later, 40, event_id="post-fork")
+            sibling_only = token_event(later, 15, event_id="sibling-only")
+            write_session(root, "root", START, [original, post_fork])
+            # The intermediate session did not retain the root's history.
+            write_session(root, "mid", fork, [], parent="root")
+            write_session(root, "sibling", fork, [
+                {**original, "timestamp": later}, sibling_only,
+            ], parent="root")
+            write_session(root, "grandchild", grandchild, [
+                token_event(grandchild, 10, event_id="own-1"),
+                {**original, "timestamp": END},
+                {**post_fork, "timestamp": END},
+                {**sibling_only, "timestamp": END},
+                token_event(END, 20, total_input=30, event_id="own-2"),
+            ], parent="mid", role="tester")
+            result = profile(root)
+            tester = next(row for row in result["agents"] if row["agent"] == "tester")
+            self.assertEqual(result["totals"]["inherited_input_tokens"], 200)
+            self.assertEqual(tester["inherited_input_tokens"], 100)
+            self.assertEqual(tester["own_input_tokens"], 85)
+            self.assertEqual(tester["ambiguous_token_repeats"], 2)
+            self.assertEqual(tester["counter_resets"], 0)
+            self.assertTrue(any("ambiguous repeats" in w for w in result["warnings"]))
+            self.assertNotIn("sibling-only", json.dumps(result))
+
+    def test_identical_calls_with_distinct_ids_and_id_collisions_are_not_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = token_event(START, 20, event_id="id-one")
+            second = token_event(START, 20, event_id="id-two")
+            conflicting = token_event(END, 21, event_id="id-one")
+            changed_total = token_event(END, 20, total_input=41, event_id="id-one")
+            write_session(root, "root", START, [first, second, conflicting, changed_total])
+            write_session(root, "worker", START, [
+                token_event(START, 20, event_id="id-three"),
+                token_event(END, 30, event_id="id-one"),
+            ], parent="root")
+            result = profile(root)
+            self.assertEqual(result["totals"]["own_input_tokens"], 131)
+            self.assertEqual(result["totals"]["own_usage_records"], 6)
+            self.assertEqual(result["totals"]["inherited_input_tokens"], 0)
+            self.assertEqual(sum(row["ambiguous_token_repeats"] for row in result["agents"]), 3)
+            self.assertNotIn("id-one", json.dumps(result))
+
+    def test_redelivery_does_not_change_reset_baseline_or_resurrect_old_usage(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old = token_event("2026-12-14T23:59:59Z", 5, event_id="before-window")
+            first = token_event(START, 10, total_input=15, event_id="first")
+            write_session(root, "root", old["timestamp"], [
+                old,
+                first,
+                token_event("2026-12-15T00:00:01Z", 20, total_input=35, event_id="second"),
+                {**old, "timestamp": "2026-12-15T00:00:02Z"},
+                {**first, "timestamp": "2026-12-15T00:00:03Z"},
+                token_event("2026-12-15T00:00:04Z", 10, total_input=45, event_id="third"),
+                token_event(END, 4, total_input=4, event_id="genuine-reset"),
+            ])
+            result = profile(root)
+            self.assertEqual(result["totals"]["raw_input_tokens"], 59)
+            self.assertEqual(result["totals"]["own_input_tokens"], 44)
+            self.assertEqual(result["agents"][0]["repeated_token_deliveries"], 2)
+            self.assertEqual(result["totals"]["counter_resets"], 1)
+
+    def test_idless_partial_and_equal_spawn_matches_are_not_proof_of_replay(self) -> None:
+        for leading_event in (True, False):
+            with self.subTest(leading_event=leading_event), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                fork = "2026-12-15T00:00:02Z"
+                match = token_event("2026-12-15T00:00:01Z" if leading_event else fork, 100)
+                leading = [token_event(START, 10)] if leading_event else []
+                write_session(root, "root", START, [*leading, match])
+                write_session(root, "worker", fork, [match, token_event(END, 5)], parent="root")
+                result = profile(root)
+                worker = next(row for row in result["agents"] if row["agent"] == "worker")
+                self.assertEqual(worker["own_input_tokens"], 105)
+                self.assertEqual(worker["possible_inherited_token_events"], 1)
+                self.assertEqual(worker["counter_resets"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,10 +7,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,7 +144,7 @@ class CheckEvidenceTests(unittest.TestCase):
         )
         return json.loads(completed.stdout), completed.returncode
 
-    def _gate_cli(self, *checks: str) -> tuple[dict[str, object], int]:
+    def _gate_cli(self, *checks: str, require_cleanup=None) -> tuple[dict[str, object], int]:
         command = [
             sys.executable,
             "-B",
@@ -155,6 +157,8 @@ class CheckEvidenceTests(unittest.TestCase):
         ]
         for check in checks:
             command.extend(["--check", check])
+        if require_cleanup:
+            command.extend(["--require-cleanup", require_cleanup])
         completed = subprocess.run(
             command,
             cwd=self.root,
@@ -163,7 +167,7 @@ class CheckEvidenceTests(unittest.TestCase):
             check=False,
             text=True,
         )
-        return json.loads(completed.stdout), completed.returncode
+        return json.loads(completed.stdout or completed.stderr), completed.returncode
 
     def test_unchanged_inputs_reuse_result_and_expose_record_and_log(self) -> None:
         record, path, status = self._run()
@@ -376,7 +380,7 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual(gate["checks"][0]["status"], "stale")
 
     def _ensure_cli(self, action="ensure", *, check="unit", command=None, complete=True,
-                    fresh=False, blocked=None, inputs=()):
+                    fresh=False, blocked=None, inputs=(), cleanup_for=None):
         args = [sys.executable, "-B", str(PACKAGE / "runtime" / "check_evidence.py"),
                 action, "--root", str(self.root), "--evidence-dir", str(self.evidence_dir),
                 "--check", check, "--tool-version", f"python={platform.python_version()}"]
@@ -386,11 +390,126 @@ class CheckEvidenceTests(unittest.TestCase):
             args.append("--fresh-required")
         if blocked is not None:
             args.extend(["--blocked-exit-code", str(blocked)])
+        if cleanup_for is not None:
+            args.extend(["--cleanup-for", cleanup_for])
         for path in inputs:
             args.extend(["--input", str(path)])
         args.extend(["--", *(command or self.command)])
         result = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
         return json.loads(result.stdout or result.stderr), result.returncode
+
+    def _status_cli(self, cleanup, *, cleanup_for=None):
+        args = [sys.executable, "-B", str(PACKAGE / "runtime" / "workflow.py"),
+                "task-status", "--project", str(self.root), "--cleanup-check-id", cleanup]
+        if cleanup_for is not None:
+            args.extend(["--cleanup-for", cleanup_for])
+        result = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def _isolate_status_commands(self):
+        # Use the same PATH fingerprint for all calls, without local GitNexus launchers.
+        self.enterContext(patch.dict(os.environ, {"PATH": str(Path(shutil.which("git")).parent)}))
+
+    def test_failed_fresh_start_supersedes_success_even_after_launcher_returns(self) -> None:
+        self._isolate_status_commands()
+        # Moving an external executable changes neither the argv nor the Git inputs.
+        launcher = self.root.parent / "check-launcher.exe"
+        if os.name == "nt":
+            shutil.copyfile(os.environ["COMSPEC"], launcher)
+            command = [str(launcher), "/d", "/c", "exit 0"]
+        else:
+            launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            launcher.chmod(0o700)
+            command = [str(launcher)]
+        first, status = self._ensure_cli(command=command)
+        self.assertEqual(status, 0)
+        missing = launcher.with_suffix(".offline")
+        launcher.rename(missing)
+        failed, status = self._ensure_cli(command=command, fresh=True)
+        self.assertEqual(status, 2)
+        self.assertIn("could not be started", failed["error"])
+        missing.rename(launcher)
+        gate, status = self._gate_cli("unit")
+        self.assertEqual((gate["checks"][0]["status"], status), ("start_failed", 4))
+        latest = self.root / gate["checks"][0]["record"]
+        record = json.loads(latest.read_text(encoding="utf-8"))
+        self.assertIsNone(record["exit_code"])
+        self.assertFalse(record["reusable"])
+        self.assertTrue((self.root / first["record"]).is_file())
+        report = self._status_cli("unit")
+        self.assertEqual(report["checks"]["results"][0]["outcome"], "start_failed")
+        self.assertEqual(report["cleanup"]["status"], "start_failed")
+        recovered, status = self._ensure_cli(command=command)
+        self.assertEqual((recovered["decision"], status), ("ran", 0))
+        self.assertEqual(self._gate_cli("unit")[1], 0)
+
+    def test_bound_cleanup_tracks_actual_attempt_not_test_input_or_reuse(self) -> None:
+        self._isolate_status_commands()
+        first, status = self._ensure_cli(check="tests")
+        self.assertEqual(status, 0)
+        cleanup, status = self._ensure_cli(check="tidy", cleanup_for="tests")
+        self.assertEqual((cleanup["decision"], status), ("ran", 0))
+        reused, status = self._ensure_cli(check="tests")
+        self.assertEqual((reused["prior"]["path"], status), (first["record"], 0))
+        self.assertEqual(self._ensure_cli(check="unrelated", fresh=True)[1], 0)
+        self.assertEqual(self._ensure_cli(check="tidy", cleanup_for="tests")[0]["decision"], "reused")
+        self.assertEqual(self._gate_cli("tests", "tidy", require_cleanup="tidy=tests")[1], 0)
+        fresh, status = self._ensure_cli(check="tests", fresh=True)
+        self.assertEqual((fresh["decision"], status), ("ran", 0))
+        self.assertNotEqual(first["record"], fresh["record"])
+        gate, status = self._gate_cli("tests", "tidy")
+        self.assertEqual(status, 4)
+        self.assertEqual([item["status"] for item in gate["checks"]], ["passed", "stale"])
+        report = self._status_cli("tidy")
+        self.assertEqual(report["cleanup"]["freshness"], "stale")
+        self.assertEqual(next(row for row in report["checks"]["results"]
+                              if row["check"] == "tidy")["freshness"], "stale")
+        new_cleanup, status = self._ensure_cli(check="tidy", cleanup_for="tests")
+        self.assertEqual((new_cleanup["decision"], status), ("ran", 0))
+        self.assertNotEqual(cleanup["record"], new_cleanup["record"])
+        self.assertEqual(self._gate_cli("tests", "tidy", require_cleanup="tidy=tests")[1], 0)
+        self.assertEqual(self._status_cli("tidy", cleanup_for="tests")["cleanup"]["status"], "passed")
+
+    def test_start_failure_without_log_preserves_error_and_redacts_command(self) -> None:
+        command = [str(self.root.parent / "missing.exe"), "--api-token=secret-sentinel"]
+        failed, status = self._ensure_cli("run", command=command)
+        self.assertEqual(status, 2)
+        self.assertIn("could not be started", failed["error"])
+        record, = self.evidence_dir.glob("*.json")
+        self.assertNotIn("secret-sentinel", record.read_text(encoding="utf-8"))
+        with patch.object(evidence, "_write_record", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(evidence.EvidenceError, "could not be started.*not be recorded"):
+                self._run(command=command)
+
+    def test_explicit_gate_rejects_unbound_or_wrong_cleanup_only(self) -> None:
+        self._isolate_status_commands()
+        self.assertEqual(self._ensure_cli(check="tidy", cleanup_for="tests")[1], 2)
+        self.assertEqual(self._ensure_cli(check="tidy", cleanup_for="tidy")[1], 2)
+        self.assertEqual(self._gate_cli("tidy", require_cleanup="tidy=tests")[1], 2)
+        for check in ("tests", "other", "tidy"):
+            self.assertEqual(self._ensure_cli(check=check)[1], 0)
+        self.assertEqual(self._gate_cli("tests", "tidy")[1], 0)
+        gate, status = self._gate_cli("tests", "tidy", require_cleanup="tidy=tests")
+        self.assertEqual(status, 4)
+        self.assertEqual([item["status"] for item in gate["checks"]], ["passed", "stale"])
+        self.assertEqual(self._status_cli("tidy", cleanup_for="tests")["cleanup"]["status"], "stale")
+        self.assertEqual(self._ensure_cli(check="tidy", cleanup_for="other")[1], 0)
+        self.assertEqual(self._gate_cli("tests", "tidy", require_cleanup="tidy=tests")[1], 4)
+        self.assertEqual(self._gate_cli("other", "tidy", require_cleanup="tidy=other")[1], 0)
+        self.assertEqual(self._ensure_cli(check="tidy", cleanup_for="tests")[0]["decision"], "ran")
+        self.assertEqual(self._gate_cli("tests", "tidy", require_cleanup="tidy=tests")[1], 0)
+
+    def test_bound_retry_cannot_silently_switch_to_new_test_attempt(self) -> None:
+        self.assertEqual(self._ensure_cli(check="tests")[1], 0)
+        args = dict(check="tidy", command=[sys.executable, "-c", "raise SystemExit(75)"],
+                    blocked=75, cleanup_for="tests")
+        self.assertEqual(self._ensure_cli(**args)[1], 75)
+        self.assertEqual(self._ensure_cli("retry-cleanup", **args)[1], 75)
+        self.assertEqual(self._ensure_cli(check="tests", fresh=True)[1], 0)
+        rejected, status = self._ensure_cli("retry-cleanup", **args)
+        self.assertEqual(status, 2)
+        self.assertIn("inputs changed", rejected["error"])
 
     def test_ensure_reuses_only_current_passing_evidence(self) -> None:
         first, status = self._ensure_cli()

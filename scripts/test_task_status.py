@@ -191,6 +191,15 @@ class TaskStatusTests(unittest.TestCase):
         self.assertEqual(report["cleanup"]["state"], "unknown")
         self.assertEqual(report["mergify_queue"]["state"], "unknown")
 
+    def test_invalid_utf8_keeps_other_status_sections_and_blocks_cleanup(self) -> None:
+        self._write_check(revision=self.head)
+        (self.evidence / "broken.json").write_bytes(b"\xff")
+        report = self._report(evidence_dir=self.evidence, cleanup_check_id="unit")
+        self.assertEqual(report["checkout"]["state"], "available")
+        self.assertEqual(report["checks"]["invalid_records"], 1)
+        self.assertEqual(report["checks"]["results"][0]["check"], "unit")
+        self.assertEqual(report["cleanup"]["status"], "unknown")
+
     def test_exact_cleanup_id_reports_available_blocked_record(self) -> None:
         record, path, status, _script = self._record_cleanup(
             "browser-cleanup",

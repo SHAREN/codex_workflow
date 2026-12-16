@@ -363,6 +363,7 @@ def _snapshot(
     sensitive_environment_names: list[str],
     inputs_complete: bool,
     exclusions: list[Path],
+    cleanup_attempt: dict[str, str] | None = None,
 ) -> dict[str, object]:
     root = _git_root(root)
     safe_command, command_redacted = _safe_command(command)
@@ -434,6 +435,8 @@ def _snapshot(
         "dependency_versions": dependencies,
         "command": safe_command,
     }
+    if cleanup_attempt is not None:
+        inputs["cleanup_for"] = cleanup_attempt
     observations = change_observations + explicit_observations
     return {
         "inputs": inputs,
@@ -465,7 +468,7 @@ def _record_files(
     for path in directory.glob("*.json"):
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
             raise EvidenceError("an evidence record is unreadable") from error
         if (
             not isinstance(value, dict)
@@ -476,6 +479,28 @@ def _record_files(
         if value["check"] == check:
             records.append((str(value.get("finished_at", "")), path, value))
     return sorted(records, key=lambda item: (item[0], item[1].name))
+
+
+def attempt_reference(path: Path, record: dict[str, object]) -> dict[str, str]:
+    # A real run writes a unique file even when inputs match. Reuse writes none.
+    return {"check": str(record["check"]), "record": path.name, "sha256": _digest(record)}
+
+
+def _cleanup_attempt(
+    root: Path, directory: Path, check: str, target: str | None,
+) -> dict[str, str] | None:
+    if target is None:
+        return None
+    if not isinstance(target, str) or not CHECK_NAME.fullmatch(target) or target == check:
+        raise EvidenceError("--cleanup-for must identify a different check")
+    records = _record_files(directory, target)
+    if not records:
+        raise EvidenceError("cleanup requires an existing test attempt")
+    _, path, record = records[-1]
+    inputs = record.get("inputs")
+    if not isinstance(inputs, dict) or inputs.get("worktree_sha256") != _worktree_digest(root):
+        raise EvidenceError("cleanup target belongs to another or unknown worktree")
+    return attempt_reference(path, record)
 
 
 def _line_count(path: Path) -> int:
@@ -512,7 +537,9 @@ def _write_record(directory: Path, record: dict[str, object]) -> Path:
     return target
 
 
-def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
+def run_check(
+    args: argparse.Namespace, *, retry_fingerprint: str | None = None,
+) -> tuple[dict[str, object], Path, int]:
     root = args.root.expanduser().resolve(strict=False)
     root = _git_root(root)
     if not CHECK_NAME.fullmatch(args.check):
@@ -543,6 +570,8 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
         input_paths = [path.expanduser().resolve(strict=False) for path in args.input]
     else:
         input_paths = []
+    cleanup_for = getattr(args, "cleanup_for", None)
+    attempt = _cleanup_attempt(root, evidence_dir, args.check, cleanup_for)
     try:
         evidence_dir.mkdir(parents=True, exist_ok=True)
         if log_path is not None:
@@ -561,11 +590,25 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
         sensitive_environment_names,
         args.inputs_complete,
         exclusions,
+        attempt,
     )
+    if retry_fingerprint is not None and before["input_fingerprint"] != retry_fingerprint:
+        raise EvidenceError("cleanup inputs changed before retry; review before an explicit run")
     started_at = _utc_now()
     check_start_clock = time.perf_counter()
-    if log_path is not None:
-        try:
+    record: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "check": args.check,
+        "started_at": started_at,
+        "revision": before["inputs"]["revision"],  # type: ignore[index]
+        "inputs": before["inputs"],
+        "input_fingerprint": before["input_fingerprint"],
+        "command_redacted": command_redacted,
+        "command": command,
+        "blocked_exit_code": blocked_exit_code,
+    }
+    try:
+        if log_path is not None:
             with log_path.open("wb") as stream:
                 completed = subprocess.run(
                     args.command,
@@ -574,13 +617,29 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
                     stderr=subprocess.STDOUT,
                     check=False,
                 )
-        except OSError as error:
-            raise EvidenceError("the check command could not be started") from error
-    else:
-        try:
+        else:
             completed = subprocess.run(args.command, cwd=root, check=False)
-        except OSError as error:
-            raise EvidenceError("the check command could not be started") from error
+    except OSError as error:
+        # No process exit code exists. Supersede any old success, without
+        # serializing raw exception text (it may contain command arguments).
+        record.update(
+            finished_at=_utc_now(),
+            duration_ms=round((time.perf_counter() - check_start_clock) * 1000),
+            input_fingerprint_after=None,
+            stable_during_run=False,
+            coverage_complete=False,
+            exit_code=None,
+            outcome="start_failed",
+            start_error=type(error).__name__,
+            reusable=False,
+            log={"path": _display_path(log_path, root)} if log_path else None,
+        )
+        message = f"the check command could not be started ({type(error).__name__})"
+        try:
+            _write_record(evidence_dir, record)
+        except (OSError, EvidenceError):
+            message += "; attempt could not be recorded, do not trust prior evidence"
+        raise EvidenceError(message) from error
     finished_at = _utc_now()
     duration_ms = round((time.perf_counter() - check_start_clock) * 1000)
     after = _snapshot(
@@ -593,6 +652,7 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
         sensitive_environment_names,
         args.inputs_complete,
         exclusions,
+        _cleanup_attempt(root, evidence_dir, args.check, cleanup_for),
     )
     evidence_capture_duration_ms = max(
         0, round((time.perf_counter() - start_clock) * 1000) - duration_ms
@@ -627,27 +687,18 @@ def run_check(args: argparse.Namespace) -> tuple[dict[str, object], Path, int]:
             "bytes": log_bytes,
             "lines": line_count,
         }
-    record: dict[str, object] = {
-        "schema_version": SCHEMA_VERSION,
-        "check": args.check,
-        "started_at": started_at,
-        "finished_at": finished_at,
-        "duration_ms": duration_ms,
-        "evidence_capture_duration_ms": evidence_capture_duration_ms,
-        "revision": before["inputs"]["revision"],  # type: ignore[index]
-        "inputs": before["inputs"],
-        "input_fingerprint": before["input_fingerprint"],
-        "input_fingerprint_after": after["input_fingerprint"],
-        "stable_during_run": stable,
-        "coverage_complete": coverage_complete,
-        "command_redacted": command_redacted,
-        "command": command,
-        "exit_code": completed.returncode,
-        "blocked_exit_code": blocked_exit_code,
-        "outcome": outcome,
-        "reusable": stable and coverage_complete,
-        "log": log_info,
-    }
+    record.update(
+        finished_at=finished_at,
+        duration_ms=duration_ms,
+        evidence_capture_duration_ms=evidence_capture_duration_ms,
+        input_fingerprint_after=after["input_fingerprint"],
+        stable_during_run=stable,
+        coverage_complete=coverage_complete,
+        exit_code=completed.returncode,
+        outcome=outcome,
+        reusable=stable and coverage_complete,
+        log=log_info,
+    )
     record_path = _write_record(evidence_dir, record)
     wrapper_exit = completed.returncode
     if not stable and wrapper_exit == 0:
@@ -724,7 +775,9 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
     ):
         return {
             "decision": "run",
-            "reason": "prior inputs were incomplete or changed during the check",
+            "reason": "the prior check could not be started"
+            if latest.get("outcome") == "start_failed"
+            else "prior inputs were incomplete or changed during the check",
             "check": args.check,
             "prior": prior,
         }
@@ -752,6 +805,7 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
         sensitive_environment_names,
         args.inputs_complete,
         exclusions,
+        _cleanup_attempt(root, evidence_dir, args.check, getattr(args, "cleanup_for", None)),
     )
     if args.check != latest.get("check"):
         reason = "check identity changed"
@@ -763,7 +817,7 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
         reason = "blocked exit-code policy changed"
         decision = "run"
     elif current["input_fingerprint"] != latest.get("input_fingerprint_after"):
-        reason = "code, dependency, tool, or environment inputs changed"
+        reason = "code, dependency, tool, environment or cleanup attempt changed"
         decision = "run"
     elif latest.get("outcome") == "blocked":
         reason = "the prior check was blocked and must be retried"
@@ -790,7 +844,7 @@ def inspect_check(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _record_current(
-    root: Path, evidence_dir: Path, record: dict[str, object]
+    root: Path, evidence_dir: Path, record: dict[str, object], required_cleanup: str | None = None,
 ) -> tuple[bool, str]:
     if (
         record.get("outcome") != "passed"
@@ -806,6 +860,20 @@ def _record_current(
     inputs = record.get("inputs")
     if not isinstance(inputs, dict):
         return False, "recorded input details are unavailable"
+    binding = inputs.get("cleanup_for")
+    if required_cleanup is not None and (
+        not isinstance(binding, dict) or binding.get("check") != required_cleanup
+    ):
+        return False, "cleanup does not cover the required test check"
+    if binding is not None:
+        if not isinstance(binding, dict) or not isinstance(binding.get("check"), str):
+            return False, "invalid cleanup binding"
+        try:
+            attempt = _cleanup_attempt(root, evidence_dir, str(record["check"]), binding["check"])
+        except EvidenceError as error:
+            return False, str(error)
+        if attempt != binding:
+            return False, "cleanup does not cover the latest test attempt"
     command = inputs.get("command")
     explicit_inputs = inputs.get("explicit_inputs")
     environment = inputs.get("environment")
@@ -860,6 +928,7 @@ def _record_current(
         list(sensitive),
         True,
         [evidence_dir, *outputs],
+        binding,
     )
     if current["input_fingerprint"] != record.get("input_fingerprint_after"):
         return False, "code, dependency, tool, or environment inputs changed"
@@ -920,7 +989,9 @@ def ensure_check(
     # Keep prior diagnostics intact when a check is run again.
     if args.log is None or args.log.exists():
         args.log = args.evidence_dir / f"{args.check.replace(':', '_')}-{uuid.uuid4().hex}.log"
-    record, path, status = run_check(args)
+    record, path, status = run_check(
+        args, retry_fingerprint=str(inspection["input_fingerprint"]) if retry_cleanup else None,
+    )
     if status == 0 and not record["reusable"]:
         status = GATE_BLOCKED_EXIT_CODE
     return {
@@ -936,6 +1007,17 @@ def gate_check(args: argparse.Namespace) -> tuple[dict[str, object], int]:
     evidence_dir = args.evidence_dir.expanduser().resolve(strict=False)
     if not args.checks or len(set(args.checks)) != len(args.checks):
         raise EvidenceError("at least one unique required check is needed")
+    required: dict[str, str] = {}
+    for pair in getattr(args, "require_cleanup", []):
+        cleanup, _, target = pair.partition("=")
+        if (
+            cleanup not in args.checks or target not in args.checks
+            or cleanup == target or cleanup in required
+        ):
+            raise EvidenceError(
+                "--require-cleanup needs CLEANUP=TEST with two distinct required checks"
+            )
+        required[cleanup] = target
 
     results: list[dict[str, object]] = []
     for check in args.checks:
@@ -948,13 +1030,13 @@ def gate_check(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             )
             continue
         _finished_at, path, record = records[-1]
-        current, reason = _record_current(root, evidence_dir, record)
+        current, reason = _record_current(root, evidence_dir, record, required.get(check))
         outcome = record.get("outcome")
         status = (
             "passed"
             if current
             else outcome
-            if outcome in {"blocked", "failed", "unstable"}
+            if outcome in {"blocked", "failed", "unstable", "start_failed"}
             else "stale"
         )
         results.append(
@@ -987,6 +1069,7 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--env", action="append", default=[])
     parser.add_argument("--sensitive-env", action="append", default=[])
     parser.add_argument("--blocked-exit-code", type=int)
+    parser.add_argument("--cleanup-for", metavar="TEST", help="bind cleanup to the latest TEST attempt")
     parser.add_argument(
         "--inputs-complete",
         action="store_true",
@@ -1018,6 +1101,10 @@ def main(argv: list[str] | None = None) -> int:
     gate_parser.add_argument("--evidence-dir", type=Path, required=True)
     gate_parser.add_argument("--root", type=Path, default=Path.cwd())
     gate_parser.add_argument("--check", dest="checks", action="append", required=True)
+    gate_parser.add_argument(
+        "--require-cleanup", metavar="CLEANUP=TEST", action="append", default=[],
+        help="require CLEANUP to cover the latest TEST attempt (both --check IDs)",
+    )
     args = parser.parse_args(argv)
     if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
