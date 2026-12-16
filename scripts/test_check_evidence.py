@@ -411,7 +411,13 @@ class CheckEvidenceTests(unittest.TestCase):
         tests, status = self._ensure_cli(check="tests")
         self.assertEqual(status, 0)
         cleanup = self.outside
-        cleanup.write_text("print('busy')\nraise SystemExit(75)\n", encoding="utf-8")
+        lock = cleanup.with_suffix(".lock")
+        lock.write_text("busy", encoding="utf-8")
+        cleanup.write_text(
+            "from pathlib import Path\n"
+            "raise SystemExit(75 if Path(__file__).with_suffix('.lock').exists() else 0)\n",
+            encoding="utf-8",
+        )
         command = [sys.executable, "-B", str(cleanup)]
         blocked, status = self._ensure_cli(check="cleanup", command=command, blocked=75, inputs=[cleanup])
         self.assertEqual((blocked["outcome"], status), ("blocked", 75))
@@ -419,7 +425,7 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual((again["decision"], status), ("blocked", 4))
         rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", blocked=75)
         self.assertEqual(status, 2)
-        cleanup.write_text("print('done')\n", encoding="utf-8")
+        lock.unlink()
         retried, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75, inputs=[cleanup])
         self.assertEqual((retried["outcome"], status), ("passed", 0))
         self.assertTrue((self.root / blocked["log"]["path"]).exists())
@@ -427,6 +433,46 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual((current_tests["decision"], status), ("reused", 0))
         rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75)
         self.assertEqual(status, 2)
+
+    def test_retry_and_reuse_are_bound_to_originating_worktree(self) -> None:
+        cleanup = self.root / "cleanup.py"
+        cleanup.write_text("raise SystemExit(75)\n", encoding="utf-8")
+        command = [sys.executable, "-B", "cleanup.py"]
+        blocked, status = self._ensure_cli(check="cleanup", command=command, blocked=75)
+        self.assertEqual(status, 75)
+        other = self.root.parent / "other"
+        git(self.root.parent, "clone", "-q", str(self.root), str(other))
+        (other / "cleanup.py").write_text(cleanup.read_text(encoding="utf-8"), encoding="utf-8")
+        args = [sys.executable, "-B", str(PACKAGE / "runtime" / "check_evidence.py"),
+                "retry-cleanup", "--root", str(other), "--evidence-dir", str(self.evidence_dir),
+                "--check", "cleanup", "--tool-version", f"python={platform.python_version()}",
+                "--inputs-complete", "--blocked-exit-code", "75", "--", *command]
+        result = subprocess.run(args, cwd=other, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("another or unknown worktree", result.stderr)
+        unit_command = [sys.executable, "-B", "check.py"]
+        unit, status = self._ensure_cli(command=unit_command)
+        self.assertEqual(status, 0)
+        other_args = self._args(command=unit_command)
+        other_args.root = other
+        self.assertEqual(evidence.inspect_check(other_args)["decision"], "run")
+        gate, status = evidence.gate_check(argparse.Namespace(
+            root=other, evidence_dir=self.evidence_dir, checks=["unit"]
+        ))
+        self.assertEqual((gate["checks"][0]["status"], status), ("stale", 4))
+        retry, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75)
+        self.assertEqual((retry["outcome"], status), ("blocked", 75))
+        cleanup.write_text("raise SystemExit(0)\n", encoding="utf-8")
+        rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75)
+        self.assertEqual(status, 2)
+        self.assertIn("inputs changed", rejected["error"])
+        record_path = self.root / retry["record"]
+        legacy = json.loads(record_path.read_text(encoding="utf-8"))
+        del legacy["inputs"]["worktree_sha256"]
+        record_path.write_text(json.dumps(legacy), encoding="utf-8")
+        rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75)
+        self.assertEqual(status, 2)
+        self.assertIn("unknown worktree", rejected["error"])
 
     def test_incomplete_or_redacted_inputs_never_allow_reuse(self) -> None:
         record, _path, _status = self._run(complete=False)
