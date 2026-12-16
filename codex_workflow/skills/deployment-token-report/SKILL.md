@@ -19,8 +19,10 @@ Use the supplied deployment ID unchanged. It must match
 <!-- codex-workflow-deployment-start: <deployment_id> -->
 ```
 
-Run the bundled `scripts/report_tokens.py` with `--deployment-id` and
-`--format markdown`. Let it use `CODEX_THREAD_ID` to identify this Archivist
+Run the bundled `scripts/report_tokens.py` with `--deployment-id`,
+`--format markdown`, and `--profile-output <absolute-path-outside-repo>`.
+Choose a new local JSON file path. The script refuses to overwrite an existing
+file. Let it use `CODEX_THREAD_ID` to identify this Archivist
 rollout, resolve its parent main-agent thread, find the exact marker in
 assistant message text there, and read only metadata and token-count fields
 beneath `~/.codex/sessions/`. Accept the marker when surrounded by Markdown or
@@ -46,3 +48,9 @@ Interpret `Input` as total input tokens, including the cached-input subset, and
 `Rollouts` as model generations with a `last_token_usage` record. Stop totals
 when the script starts, excluding Archivist's post-tool final response
 and the main agent's later final response.
+
+The same invocation writes a local aggregate JSON profile with token, tool,
+wait, compaction, and replay metadata. Inspect its warnings and pass the
+profile path and any limitations to the main agent with the unchanged table.
+Profile totals are local journal metadata, not billing. `--profile` remains
+available for a standalone diagnostic profile.
