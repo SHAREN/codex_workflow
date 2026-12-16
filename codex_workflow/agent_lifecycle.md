@@ -49,6 +49,11 @@ explicit intake and fresh checks.
 
 1. State the current goal, user corrections, applicable constraints, and what
    the worker owns and must leave untouched.
+   Before relevant dispatch, use the installed `runtime/task_status.py --project
+   <root>` once when its sources are available. Supply applicable evidence and
+   task database paths as needed. Share scoped current facts, evidence references
+   and gaps. Refresh affected facts after input changes or when a gate requires
+   fresh evidence. A snapshot does not establish live PR readiness.
 2. Give the verified starting state, precise references, and relevant checks
    already passed with their input versions. Distinguish open questions from
    established facts. For long or high-output checks, pass relevant log
@@ -63,8 +68,9 @@ explicit intake and fresh checks.
 
 For Archivist assignments, the context rules in `archivist.md` and the
 installation guide take precedence. Otherwise default to `fork_turns="none"`.
-Use `fork_turns="all"` only when you can name essential context the brief and
-references cannot convey and sharing it preserves worker independence.
+Use `fork_turns="all"` only with an explicit reason identifying essential
+context the brief and references cannot convey, and only when sharing it
+preserves worker independence. Deployment closure follows `archivist.md`.
 
 ## Dispatch and Release
 

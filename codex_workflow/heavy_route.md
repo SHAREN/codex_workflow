@@ -25,7 +25,7 @@ rollouts only when the package genuinely requires that capability.
 | --- | --- |
 | Explorer | A read-only worker mapping a bounded project-context task and returning evidence and gaps. |
 | Investigator | A read-only worker researching a bounded fault or solution problem. Each can propose options; the main makes every project decision. |
-| Default Executor | A Luna production worker owning local discovery, implementation, self-check, deployment operations, and ordinary repair inside one bounded package. |
+| Default Executor | The first choice for ordinary bounded production work. This Luna worker owns local discovery, implementation, self-check, deployment operations, and ordinary repair. |
 | Senior Executor | The one optional Sol worker for an exceptionally difficult mathematical, logical, architectural, or cross-cutting package. |
 | Tester | An independent verifier owning the assigned verification, test assets, and suitable test execution, but not production repair. |
 | Archivist | The required substantive-deployment closure worker defined by `~/.codex/codex_workflow/archivist.md`. It owns concise assigned documentation outside the main-owned deployment-state documents, read-only Git reporting, and the closing Deployment Token Report. |
@@ -138,8 +138,9 @@ deployment, self-check, and ordinary troubleshooting with that worker. Give
 Senior unresolved hard-decision context when solving it is the assignment.
 
 Give Tester acceptance intent, risks, contracts, boundaries, evidence, and any
-required gates; let it design and execute the specific checks. Require every
-worker to return the smallest complete decision-ready report directly to the
+required gates. Let it independently assess the evidence and close material
+gaps using `check_evidence.py ensure` and `retry-cleanup` for resolved blocked
+cleanup. Require every worker to return the smallest complete decision-ready report directly to the
 main and reference raw logs or bulky artifacts instead of copying them.
 
 For difficult or broad questions, prefer parallel Explorers or Investigators
@@ -196,6 +197,9 @@ blocker.
 - Leave routine checks, large output, command selection, and initial failure
   diagnosis with the responsible worker. Return failed or ambiguous operational
   evidence to it instead of starting a main-agent diagnostic loop.
+- Keep ordinary work with the Default Executor. Route a substantiated reasoning
+  stall through the applicable checkpoint and admission rules before changing
+  ownership. Complex packages follow the applicable routing policy.
 - When Tester finds an ordinary production defect, forward its focused evidence
   to the owning Executor for repair, then return the repair delta to the
   independent Tester for recheck. Replace unavailable workers within capacity
@@ -214,7 +218,9 @@ blocker.
 
 - Fit worker concurrency to the session using `agent_lifecycle.md`.
 - Use at most one Senior Executor and one closure reporting owner per deployment.
-- Initial workers normally use `fork_turns="none"` and an explicit brief.
+- Use `fork_turns="none"` and a concise, ordered brief for initial workers.
+  Use `fork_turns="all"` only for an explicitly identified essential context
+  that the brief and references cannot convey, preserving independence.
   Archivist context and closure assignments follow `archivist.md` and the
   current spawn schema.
 - Create and direct every production or verification worker yourself.
