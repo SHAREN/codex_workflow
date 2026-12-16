@@ -27,6 +27,10 @@ owned by the task. If it returns the declared blocked code, **ensure** stops
 without retrying it. Once the resource is available, explicitly retry only that
 cleanup with the same command and blocked code. The retry requires a prior
 blocked record and preserves earlier logs.
+Evidence is bound to the canonical worktree. Retry also requires unchanged
+recorded inputs. If the worktree or inputs changed, review the cleanup and
+use an explicit **run** instead. Older records without worktree identity cannot
+authorize a retry or be reused.
 
     python -B WORKFLOW_RUNTIME/check_evidence.py ensure --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
     python -B WORKFLOW_RUNTIME/check_evidence.py retry-cleanup --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py

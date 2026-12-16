@@ -63,6 +63,11 @@ def _digest(value: object) -> str:
     return hashlib.sha256(_json_bytes(value)).hexdigest()
 
 
+def _worktree_digest(root: Path) -> str:
+    # Resolve aliases and normalize Windows casing without recording the path.
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(root.resolve())))).hexdigest()
+
+
 def _file_digest(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -420,6 +425,7 @@ def _snapshot(
         "sensitive_presence_only": sensitive_environment,
     }
     inputs = {
+        "worktree_sha256": _worktree_digest(root),
         "revision": revision,
         "changed_files": changes,
         "explicit_inputs": explicit_inputs,
@@ -878,6 +884,10 @@ def ensure_check(
         directory = args.evidence_dir.expanduser().resolve(strict=False)
         records = _record_files(directory, args.check)
         latest = records[-1][2]
+        inputs = latest.get("inputs")
+        root = args.root.expanduser().resolve(strict=False)
+        if not isinstance(inputs, dict) or inputs.get("worktree_sha256") != _worktree_digest(root):
+            raise EvidenceError("blocked cleanup belongs to another or unknown worktree")
         command, redacted = _safe_command(args.command)
         if (
             redacted
@@ -887,6 +897,13 @@ def ensure_check(
             raise EvidenceError(
                 "cleanup command or blocked exit-code policy differs from the blocked result"
             )
+        if (
+            latest.get("stable_during_run") is not True
+            or latest.get("coverage_complete") is not True
+            or not inspection.get("input_fingerprint")
+            or inspection["input_fingerprint"] != latest.get("input_fingerprint_after")
+        ):
+            raise EvidenceError("cleanup inputs changed or were incomplete; review before an explicit run")
     elif isinstance(prior, dict) and prior.get("outcome") == "blocked":
         return {
             "decision": "blocked", "check": args.check, "prior": prior,
