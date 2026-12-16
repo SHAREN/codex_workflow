@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -89,9 +90,9 @@ def parse_time(raw: str, *, field: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError as error:
-        raise ReportError(f"invalid {field}: {raw!r}") from error
+        raise ReportError(f"invalid {field}") from error
     if parsed.tzinfo is None:
-        raise ReportError(f"{field} must include a timezone: {raw!r}")
+        raise ReportError(f"{field} must include a timezone")
     return parsed.astimezone(timezone.utc)
 
 
@@ -291,23 +292,6 @@ def usage_from_record(record: dict[str, Any], path: Path) -> Usage | None:
     return Usage(1, cached_tokens, input_tokens, output_tokens)
 
 
-def aggregate_session(
-    session: Session,
-    start: datetime,
-    end: datetime,
-    warnings: list[str],
-) -> Usage:
-    total = Usage()
-    for record in iter_jsonl(session.path, warnings):
-        usage = usage_from_record(record, session.path)
-        if usage is None:
-            continue
-        timestamp = record_time(record, path=session.path)
-        if start <= timestamp <= end:
-            total.add(usage)
-    return total
-
-
 def compile_rows(
     root: Session,
     index: dict[str, Session],
@@ -316,13 +300,15 @@ def compile_rows(
     warnings: list[str],
     usage_by_session: dict[str, Usage] | None = None,
 ) -> list[Row]:
+    if usage_by_session is None:
+        usage_by_session = {}
+        profile_deployment(root, index, start, end, warnings, usage_by_session, tokens_only=True)
     grouped_usage: dict[str, Usage] = defaultdict(Usage)
     grouped_tasks: dict[str, set[str]] = defaultdict(set)
     first_activity: dict[str, datetime] = {}
 
     for child in descendants(root.session_id, index):
-        usage = (usage_by_session[child.session_id] if usage_by_session is not None
-                 else aggregate_session(child, start, end, warnings))
+        usage = usage_by_session[child.session_id]
         spawned_in_window = start <= child.timestamp <= end
         if not spawned_in_window and usage.rollouts == 0:
             continue
@@ -338,9 +324,7 @@ def compile_rows(
         for role, usage in grouped_usage.items()
     ]
     rows.sort(key=lambda row: (row.first_activity, row.agent))
-    root_usage = (usage_by_session[root.session_id] if usage_by_session is not None
-                  else aggregate_session(root, start, end, warnings))
-    rows.append(Row("main agent", 1, root_usage, start))
+    rows.append(Row("main agent", 1, usage_by_session[root.session_id], start))
     return rows
 
 
@@ -353,13 +337,13 @@ def _is_token_count_record(record: dict[str, Any]) -> bool:
     )
 
 
-def _record_signature(
-    record: dict[str, Any], *, include_timestamp: bool = False
-) -> str:
-    fields = record if include_timestamp else {
-        key: value for key, value in record.items() if key != "timestamp"
-    }
-    return json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+def _token_signature(record: dict[str, Any]) -> bytes:
+    # Keep only a digest, not a second copy of every journal payload. A stable
+    # ID alone is insufficient: the projected event must also agree, including
+    # last usage and cumulative counters. Redeliveries may change timestamps.
+    fields = {key: value for key, value in record.items() if key != "timestamp"}
+    encoded = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).digest()
 
 
 def _stable_event_id(record: dict[str, Any]) -> str | None:
@@ -373,7 +357,7 @@ def _stable_event_id(record: dict[str, Any]) -> str | None:
     for candidate in candidates:
         for key in ("event_id", "record_id"):
             value = candidate.get(key)
-            if isinstance(value, str) and value:
+            if isinstance(value, str) and value.strip():
                 return value
     return None
 
@@ -430,51 +414,6 @@ def _profile_timestamp(
         return None
 
 
-def _token_events(
-    session: Session,
-    records: list[dict[str, Any]],
-    timestamps: dict[int, datetime | None],
-) -> list[tuple[dict[str, Any], datetime | None, Usage | None]]:
-    return [
-        (record, timestamps[id(record)], usage_from_record(record, session.path))
-        for record in records
-        if _is_token_count_record(record)
-    ]
-
-
-def _inherited_prefix_length(
-    child_events: list[tuple[dict[str, Any], datetime | None, Usage | None]],
-    parent_events: list[tuple[dict[str, Any], datetime | None, Usage | None]],
-    child_start: datetime,
-) -> tuple[int, int]:
-    history = [
-        event for event in parent_events
-        if event[1] is not None and event[1] <= child_start
-    ]
-    matched = 0
-    for child_event, parent_event in zip(child_events, history):
-        if _record_signature(child_event[0]) != _record_signature(parent_event[0]):
-            break
-        matched += 1
-    if not matched:
-        return 0, 0
-    # A matching payload alone cannot prove inheritance: a child's first
-    # response can have identical counters but a different event timestamp.
-    unchanged_timestamps = all(
-        child_events[index][1] == history[index][1]
-        for index in range(matched)
-    )
-    stable_identities = all(
-        _stable_event_id(child_events[index][0]) is not None
-        and _stable_event_id(child_events[index][0])
-        == _stable_event_id(history[index][0])
-        for index in range(matched)
-    )
-    if unchanged_timestamps or stable_identities:
-        return matched, 0
-    return 0, matched
-
-
 def _cumulative_counters(record: dict[str, Any]) -> dict[str, int] | None:
     payload = record.get("payload")
     info = payload.get("info") if isinstance(payload, dict) else None
@@ -494,6 +433,95 @@ def _cumulative_counters(record: dict[str, Any]) -> dict[str, int] | None:
     if isinstance(cached, int) and not isinstance(cached, bool) and cached >= 0:
         result["cached_input_tokens"] = cached
     return result
+
+
+@dataclass
+class _SessionUsage:
+    spawned: datetime
+    parent: _SessionUsage | None
+    own: Usage = field(default_factory=Usage)
+    ordered: list[tuple[datetime, bytes]] = field(default_factory=list)
+    earliest: dict[bytes, datetime] = field(default_factory=dict)
+    exact_prefix: bool = True
+    previous_counters: dict[str, int] | None = None
+
+    def _matches_ancestor(self, signature: bytes, timestamp: datetime) -> bool:
+        # A grandparent's event must predate the fork into this branch, not
+        # merely the later creation of the grandchild. Never infer from siblings.
+        branch = self
+        while branch.parent is not None:
+            timestamp = min(timestamp, branch.spawned)
+            source = branch.parent.earliest.get(signature)
+            if source is not None and source <= timestamp:
+                return True
+            branch = branch.parent
+        return False
+
+    def add(
+        self,
+        record: dict[str, Any],
+        timestamp: datetime,
+        usage: Usage | None,
+        in_window: bool,
+        row: ProfileRow,
+        seen: set[str | bytes],
+    ) -> None:
+        if in_window:
+            if usage is None:
+                row.unmeasured_token_events += 1
+            else:
+                row.raw_usage.add(usage)
+
+        signature = _token_signature(record)
+        event_id = _stable_event_id(record)
+        position = len(self.ordered)
+        # Legacy journals lack IDs. An unchanged direct-parent prefix strictly
+        # before the worker existed is independently corroborated history.
+        self.exact_prefix = (
+            self.exact_prefix and self.parent is not None and timestamp < self.spawned
+            and position < len(self.parent.ordered)
+            and self.parent.ordered[position] == (timestamp, signature)
+        )
+        self.ordered.append((timestamp, signature))
+        previous = self.earliest.get(signature)
+        if previous is None or timestamp < previous:
+            self.earliest[signature] = timestamp
+        matches_ancestor = self._matches_ancestor(signature, timestamp)
+        # A match anywhere else is only a reason to warn. Dropping usage
+        # requires the same journal or a proven ancestor, never this set.
+        identity = event_id if event_id is not None else signature
+        ambiguous_repeat = identity in seen
+        seen.add(identity)
+        if self.exact_prefix or (event_id is not None and matches_ancestor):
+            if in_window and usage is not None:
+                row.inherited_usage.add(usage)
+                row.inherited_token_events += 1
+            return
+        if event_id is not None and previous is not None:
+            if in_window and usage is not None:
+                row.repeated_token_deliveries += 1
+            return
+
+        if in_window and usage is not None:
+            if matches_ancestor:
+                row.possible_inherited_token_events += 1
+            elif ambiguous_repeat:
+                row.ambiguous_token_repeats += 1
+            row.own_usage.add(usage)
+            self.own.add(usage)
+        # Ambiguous history stays in the totals but must not establish a
+        # counter baseline. Compare only this session's own observations.
+        if matches_ancestor or ambiguous_repeat:
+            return
+        counters = _cumulative_counters(record)
+        if counters is None:
+            return
+        prior = self.previous_counters
+        if in_window and prior is not None and any(
+            counters[key] < prior[key] for key in counters.keys() & prior.keys()
+        ):
+            row.counter_resets += 1
+        self.previous_counters = counters
 
 
 def _interval_union_seconds(
@@ -519,20 +547,36 @@ def profile_deployment(
     cutoff: datetime,
     warnings: list[str],
     usage_by_session: dict[str, Usage] | None = None,
+    *,
+    tokens_only: bool = False,
 ) -> dict[str, Any]:
-    """Profile local rollout metadata without reading message text."""
+    """Attribute usage once; plain reports skip non-token journal metadata."""
     sessions = [root, *descendants(root.session_id, index)]
     records_by_session: dict[str, list[dict[str, Any]]] = {}
+    profile_rows: dict[str, ProfileRow] = {}
+    histories: dict[str, _SessionUsage] = {}
+    seen: set[str | bytes] = set()
+    if root.parent_id is not None:
+        warnings.append(
+            "The root's parent is outside the report scope; unverified history remains in own totals."
+        )
     observed_end = start
     for session in sessions:
+        agent = "main agent" if session.session_id == root.session_id else (
+            session.role or "unclassified"
+        )
+        row = profile_rows.setdefault(agent, ProfileRow(agent))
+        row.sessions += 1
+        parent = histories.get(session.parent_id) if session.parent_id else None
+        history = _SessionUsage(session.timestamp, parent)
+        histories[session.session_id] = history
         selected: list[dict[str, Any]] = []
-        standard_usage = Usage()
         for record in iter_jsonl(session.path, warnings):
-            if usage_by_session is not None:
-                usage = usage_from_record(record, session.path)
-                if usage is not None and start <= record_time(record, path=session.path) <= cutoff:
-                    standard_usage.add(usage)
+            is_token = _is_token_count_record(record)
+            if tokens_only and not is_token:
+                continue
             raw_timestamp = record.get("timestamp")
+            observed = None
             if isinstance(raw_timestamp, str) and raw_timestamp:
                 try:
                     observed = parse_time(
@@ -543,17 +587,15 @@ def profile_deployment(
                 if observed is not None and observed <= cutoff and observed > observed_end:
                     observed_end = observed
 
-            if _is_token_count_record(record):
-                token_event = {
-                    "timestamp": raw_timestamp,
-                    "type": "event_msg",
-                    "payload": record.get("payload"),
-                }
-                for key in ("event_id", "record_id"):
-                    value = record.get(key)
-                    if isinstance(value, str) and value:
-                        token_event[key] = value
-                selected.append(token_event)
+            if is_token:
+                usage = usage_from_record(record, session.path)
+                if observed is None:
+                    if usage is not None and usage_by_session is not None:
+                        raise ReportError(f"invalid token record timestamp in {session.path.name}")
+                    warnings.append(f"token event has no valid timestamp in {session.path.name}")
+                    history.exact_prefix = False
+                elif observed <= cutoff:
+                    history.add(record, observed, usage, observed >= start, row, seen)
                 continue
             call = _tool_call(record)
             if call is not None:
@@ -594,96 +636,30 @@ def profile_deployment(
                 selected.append(marker)
         records_by_session[session.session_id] = selected
         if usage_by_session is not None:
-            usage_by_session[session.session_id] = standard_usage
+            usage_by_session[session.session_id] = history.own
+    # Tool, wait and compaction limitations belong in the diagnostic profile,
+    # not in the standard table's token evidence warnings.
+    metadata_warnings: list[str] = []
     timestamps_by_session: dict[str, dict[int, datetime | None]] = {}
-    events_by_session: dict[
-        str, list[tuple[dict[str, Any], datetime | None, Usage | None]]
-    ] = {}
     for session in sessions:
         records = records_by_session[session.session_id]
-        timestamps: dict[int, datetime | None] = {}
-        for record in records:
-            if (
-                _is_token_count_record(record)
-                or _tool_call(record) is not None
-                or _tool_output_id(record) is not None
-                or _compaction_marker(record)
-            ):
-                timestamps[id(record)] = _profile_timestamp(
-                    record, session.path, warnings
-                )
-        timestamps_by_session[session.session_id] = timestamps
-        events_by_session[session.session_id] = _token_events(
-            session, records, timestamps
-        )
+        timestamps_by_session[session.session_id] = {
+            id(record): _profile_timestamp(record, session.path, metadata_warnings)
+            for record in records
+        }
 
-    profile_rows: dict[str, ProfileRow] = {}
     all_wait_intervals: list[tuple[datetime, datetime]] = []
     for session in sessions:
         agent = "main agent" if session.session_id == root.session_id else (
             session.role or "unclassified"
         )
-        row = profile_rows.setdefault(agent, ProfileRow(agent))
-        row.sessions += 1
+        row = profile_rows[agent]
         records = records_by_session[session.session_id]
         timestamps = timestamps_by_session[session.session_id]
-        token_events = events_by_session[session.session_id]
 
         parent = index.get(session.parent_id) if session.parent_id else None
         parent_records = records_by_session.get(parent.session_id, []) if parent else []
         parent_times = timestamps_by_session.get(parent.session_id, {}) if parent else {}
-        parent_token_events = events_by_session.get(parent.session_id, []) if parent else []
-        inherited_count = 0
-        possible_inherited_count = 0
-        if parent is not None:
-            inherited_count, possible_inherited_count = _inherited_prefix_length(
-                token_events, parent_token_events, session.timestamp
-            )
-
-        seen_token_ids: set[str] = set()
-        seen_token_records: set[str] = set()
-        for event_index, (record, timestamp, usage) in enumerate(token_events):
-            if timestamp is None or not start <= timestamp <= cutoff:
-                continue
-            if usage is None:
-                row.unmeasured_token_events += 1
-                continue
-            row.raw_usage.add(usage)
-            if event_index < inherited_count:
-                row.inherited_usage.add(usage)
-                row.inherited_token_events += 1
-                continue
-            if event_index < inherited_count + possible_inherited_count:
-                row.possible_inherited_token_events += 1
-            event_id = _stable_event_id(record)
-            if event_id is not None:
-                if event_id in seen_token_ids:
-                    row.repeated_token_deliveries += 1
-                    continue
-                seen_token_ids.add(event_id)
-            else:
-                signature = _record_signature(record, include_timestamp=True)
-                if signature in seen_token_records:
-                    row.ambiguous_token_repeats += 1
-                else:
-                    seen_token_records.add(signature)
-            row.own_usage.add(usage)
-
-        previous_counters: dict[str, int] | None = None
-        own_history_start = inherited_count + possible_inherited_count
-        for event_index, (record, timestamp, _usage) in enumerate(token_events):
-            if event_index < own_history_start:
-                continue
-            counters = _cumulative_counters(record)
-            if counters is None:
-                continue
-            if previous_counters is not None and any(
-                counters[key] < previous_counters[key]
-                for key in counters.keys() & previous_counters.keys()
-            ):
-                if timestamp is not None and start <= timestamp <= cutoff:
-                    row.counter_resets += 1
-            previous_counters = counters
 
         parent_call_ids: set[str] = set()
         if parent is not None:
@@ -741,7 +717,7 @@ def profile_deployment(
             if output_time < wait_start:
                 matched_wait_outputs.add(call_id)
                 row.unresolved_waits += 1
-                warnings.append(
+                metadata_warnings.append(
                     f"{session.path.name}: wait output precedes its invocation timestamp"
                 )
                 continue
@@ -780,26 +756,26 @@ def profile_deployment(
         inherited_total.add(row.inherited_usage)
         if row.possible_inherited_token_events:
             warnings.append(
-                f"{row.agent}: {row.possible_inherited_token_events} token records resemble a parent prefix but remain in own totals because replay is ambiguous"
+                f"{row.agent}: {row.possible_inherited_token_events} token records match ancestor history but remain in own totals because replay is ambiguous"
             )
         if row.ambiguous_token_repeats:
             warnings.append(
-                f"{row.agent}: identical token records without stable event IDs were counted and flagged as ambiguous repeats"
+                f"{row.agent}: {row.ambiguous_token_repeats} token records lack a stable ID, matching payload or proven ancestry; counted as ambiguous repeats"
             )
         if row.unmeasured_token_events:
             warnings.append(
                 f"{row.agent}: token-count records without last-token usage were excluded from token totals"
             )
         if row.unattributed_tool_events:
-            warnings.append(
+            metadata_warnings.append(
                 f"{row.agent}: tool events without stable call IDs cannot be deduplicated"
             )
         if row.unresolved_waits:
-            warnings.append(
+            metadata_warnings.append(
                 f"{row.agent}: one or more wait intervals have no matching output and are reported only through the cutoff"
             )
         if row.compaction_markers:
-            warnings.append(
+            metadata_warnings.append(
                 f"{row.agent}: compaction markers have no paired duration in the observed records"
             )
 
@@ -871,7 +847,7 @@ def profile_deployment(
             }
             for row in rows
         ],
-        "warnings": sorted(set(warnings)),
+        "warnings": sorted(set(warnings).union(metadata_warnings)),
     }
 
 
@@ -1060,7 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
         profile = None
         if args.profile_output is not None:
             usage_by_session = {}
-            profile = profile_deployment(root, index, start, end, list(warnings), usage_by_session)
+            profile = profile_deployment(root, index, start, end, warnings, usage_by_session)
             profile["deployment_id"] = args.deployment_id
         rows = compile_rows(root, index, start, end, warnings, usage_by_session)
         if profile is not None:

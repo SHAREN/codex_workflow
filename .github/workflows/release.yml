@@ -47,7 +47,7 @@ jobs:
           release_version="${release_tag#v}"
           release_archive="dist/codex_workflow-${release_version}.zip"
           python -B scripts/test_workflow_runtime.py -v
-          python -B scripts/test_deployment_token_report.py -v
+          python -B -m unittest discover -s scripts -p "test_deployment_token*.py" -v
           python -B codex_workflow/runtime/workflow.py validate \
             --package-root codex_workflow \
             --json

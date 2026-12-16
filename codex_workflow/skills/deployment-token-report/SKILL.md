@@ -44,13 +44,16 @@ The required table template is exactly:
 Keep the columns exactly as shown and preserve every data row emitted by the
 script, including its final `main agent` row.
 
-Interpret `Input` as total input tokens, including the cached-input subset, and
-`Rollouts` as model generations with a `last_token_usage` record. Stop totals
-when the script starts, excluding Archivist's post-tool final response
-and the main agent's later final response.
+The table and the profile's `own_*` fields use the same attributed
+`last_token_usage` records. `Input` includes the cached-input subset.
+`Rollouts` counts those records after confirmed replays are removed.
+The profile keeps raw and inherited usage separately. Ambiguous matches
+remain in own usage with a warning; do not subtract them manually.
+Stop totals when the script starts, excluding Archivist's post-tool final
+response and the main agent's later final response.
 
 The same invocation writes a local aggregate JSON profile with token, tool,
 wait, compaction, and replay metadata. Inspect its warnings and pass the
 profile path and any limitations to the main agent with the unchanged table.
-Profile totals are local journal metadata, not billing. `--profile` remains
+All totals are local journal metadata, not billing or quota consumption. `--profile` remains
 available for a standalone diagnostic profile.
