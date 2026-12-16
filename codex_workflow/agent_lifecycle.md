@@ -116,15 +116,59 @@ early error handling. Do not relaunch the command or send repeated short empty
 `write_stdin` polls. No output is not evidence that the process failed or
 stopped.
 
-For example, start the command once with the longest safe initial yield accepted
-by the current `exec_command` schema. If it returns a session ID, use that exact
-ID with the longest safe empty wait accepted by `write_stdin`:
+In Code Mode, retain the complete tool result. Printing only `output` can lose
+the session ID and exit code. The following example starts the command once and
+waits on the same session automatically. Append
+`text(await runOnce(COMMAND))` with the actual command to the `functions.exec`
+code. Use `// @exec: {"yield_time_ms": 120000}` on its first line and use
+`functions.wait` on the returned cell ID if the cell is still running.
 
-```text
-exec_command({cmd: COMMAND, yield_time_ms: EXEC_COMMAND_LIMIT})
-write_stdin({session_id: RETURNED_SESSION_ID, chars: "",
-             yield_time_ms: WRITE_STDIN_LIMIT})
+```js
+async function runOnce(cmd, {interactive = false, budgetMs = 600000} = {}) {
+  let r;
+  try {
+    r = await tools.exec_command({cmd, yield_time_ms: 30000,
+      max_output_tokens: 10000, ...(interactive ? {tty: true} : {})});
+  } catch (error) {
+    return {state: "unknown", error: String(error)};
+  }
+  return await collectProcess(r, {interactive, budgetMs});
+}
+
+async function collectProcess(r, {interactive = false, budgetMs = 600000} = {}) {
+  const deadline = Date.now() + budgetMs;
+  const output = [];
+  let lastId;
+  for (;;) {
+    if (!r || typeof r !== "object") return {state: "unknown", session_id: lastId, output};
+    if (r.output) output.push(r.output);
+    if (Number.isInteger(r.exit_code)) {
+      return {state: "finished", exit_code: r.exit_code, output};
+    }
+    const id = r.session_id;
+    if (id == null) return {state: "unknown", session_id: lastId, output};
+    lastId = id;
+    const remaining = deadline - Date.now();
+    if (interactive || remaining < 5000) return {state: "pending", session_id: id, output};
+    try {
+      r = await tools.write_stdin({session_id: id, chars: "",
+        yield_time_ms: Math.min(120000, remaining), max_output_tokens: 10000});
+    } catch (error) {
+      return {state: "unknown", session_id: id, output, error: String(error)};
+    }
+  }
+}
 ```
+
+Use the result's `state`, `exit_code`, `session_id` and `output` together.
+For `pending`, retain the ID and output and resume `collectProcess` with
+`{session_id: ID, output: ""}` or use `write_stdin` on that ID. For `unknown`,
+inspect the existing session or operation evidence before any new execution.
+A tool error or missing result does not establish that the command stopped.
+Never relaunch a cleanup-bearing or otherwise non-idempotent command to recover
+its output. For interactive commands, pause for input and send it to the same
+session. Prefer safe task logs for high-output commands, preserving the exit
+code and excluding sensitive data.
 
 Interpret the final result, not an empty wait window:
 
