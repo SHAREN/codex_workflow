@@ -626,6 +626,20 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertNotIn("default_wait_timeout_ms", rendered)
         self.assertNotIn("max_wait_timeout_ms", rendered)
 
+    def test_worker_briefs_and_evidence_guidance(self) -> None:
+        lifecycle = (PACKAGE / "agent_lifecycle.md").read_text(encoding="utf-8")
+        heavy = (PACKAGE / "heavy_route.md").read_text(encoding="utf-8")
+        entry = (PACKAGE / "operate" / "user_AGENTS.md").read_text(encoding="utf-8")
+        tester = (PACKAGE / "agents" / "tester.toml").read_text(encoding="utf-8")
+        for guide in (lifecycle, heavy, entry):
+            self.assertIn('fork_turns="none"', guide)
+        for guide in (lifecycle, entry):
+            self.assertIn("runtime/task_status.py", guide)
+        self.assertIn("explicit reason", lifecycle)
+        self.assertIn("substantiated reasoning", heavy)
+        for term in ("check_evidence.py ensure", "retry-cleanup", "fresh gates"):
+            self.assertIn(term, tester)
+
     def test_fixed_route_and_worker_need_no_settings_rendering(self) -> None:
         heavy = (PACKAGE / "heavy_route.md").read_text(encoding="utf-8")
         default = (PACKAGE / "agents" / "default_executor.toml").read_text(

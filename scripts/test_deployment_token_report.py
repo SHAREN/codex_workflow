@@ -324,6 +324,33 @@ class DeploymentTokenReportTests(unittest.TestCase):
         self.assertIn("was not found", completed.stderr)
         self.assertEqual(completed.stdout, "")
 
+    def test_closure_profile_preserves_table_and_never_overwrites(self) -> None:
+        self.build_fixture()
+        output = Path(self.temporary.name) / "profile.json"
+        standard = self.run_report()
+        profiled = self.run_report("--profile-output", str(output))
+        self.assertEqual(profiled.returncode, 0, profiled.stderr)
+        self.assertEqual(profiled.stdout, standard.stdout)
+        profile = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(profile["deployment_id"], "major_task")
+        self.assertIn("wait_union_seconds", profile["totals"])
+        self.assertNotIn("deployment request", output.read_text(encoding="utf-8"))
+        original = output.read_bytes()
+        refused = self.run_report("--profile-output", str(output))
+        self.assertEqual(refused.returncode, 2)
+        self.assertEqual(output.read_bytes(), original)
+
+    def test_profile_requires_new_path_outside_repository(self) -> None:
+        self.build_fixture()
+        for path in (ROOT / "profile-must-not-exist.json", Path("relative.json"),
+                     Path(self.temporary.name) / "missing" / "profile.json"):
+            with self.subTest(path=path):
+                result = self.run_report("--profile-output", str(path))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(path.exists())
+        combined = self.run_report("--profile", "--profile-output", str(Path(self.temporary.name) / "combined.json"))
+        self.assertEqual(combined.returncode, 2)
+
     def test_invalid_deployment_id_reports_constraint(self) -> None:
         for invalid_id in (
             "<deployment_id>",

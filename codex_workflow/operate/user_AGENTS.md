@@ -40,6 +40,9 @@ documented in the installed workflow's operate/check_evidence.md. Reuse a
 result only when its recorded inputs still match; incomplete or unstable
 evidence requires another run. Mandatory fresh checks still run even when an
 earlier record passed.
+Use `ensure` for repeatable checks and `retry-cleanup` for a resolved blocked
+cleanup. The independent Tester assesses existing evidence and closes material
+gaps without repeating established discovery.
 
 ## Route Selection
 
@@ -60,6 +63,10 @@ Batch independent reads, searches, metadata checks, and other known-input
 operations. Keep dependencies and overlapping mutations sequential. In Medium
 or Heavy, dispatch independent workers within session capacity; queue overflow
 and release or reuse workers under the route's `agent_lifecycle.md` rules.
+Default to `fork_turns="none"` and a concise, ordered brief. Use full context
+only with an explicit essential-context reason, subject to closure rules.
+Before relevant dispatch, use the installed `runtime/task_status.py` once
+when its sources are available. Share scoped current facts and gaps.
 Collect the relevant report set across waves and synthesize once.
 Workers return compact evidence-linked reports
 through their parent-child result channel; Explorer owns bounded context

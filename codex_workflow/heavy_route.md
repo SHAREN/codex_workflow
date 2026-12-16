@@ -25,7 +25,7 @@ rollouts only when the package genuinely requires that capability.
 | --- | --- |
 | Explorer | A read-only worker mapping a bounded project-context task and returning evidence and gaps. |
 | Investigator | A read-only worker researching a bounded fault or solution problem. Each can propose options; the main makes every project decision. |
-| Default Executor | A Luna production worker owning local discovery, implementation, self-check, deployment operations, and ordinary repair inside one bounded package. |
+| Default Executor | The first choice for ordinary bounded production work. This Luna worker owns local discovery, implementation, self-check, deployment operations, and ordinary repair. |
 | Senior Executor | The one optional Sol worker for an exceptionally difficult mathematical, logical, architectural, or cross-cutting package. |
 | Tester | An independent verifier owning the assigned verification, test assets, and suitable test execution, but not production repair. |
 | Archivist | The required substantive-deployment closure worker defined by `~/.codex/codex_workflow/archivist.md`. It owns concise assigned documentation outside the main-owned deployment-state documents, read-only Git reporting, and the closing Deployment Token Report. |
@@ -137,10 +137,9 @@ its package well. Leave bounded discovery, command selection, implementation,
 deployment, self-check, and ordinary troubleshooting with that worker. Give
 Senior unresolved hard-decision context when solving it is the assignment.
 
-Give Tester acceptance intent, risks, contracts, boundaries, evidence, and any
-required gates; let it design and execute the specific checks. Require every
-worker to return the smallest complete decision-ready report directly to the
-main and reference raw logs or bulky artifacts instead of copying them.
+Give Tester intent, risks, contracts, boundaries, evidence and required gates.
+It closes gaps with `check_evidence.py ensure` or `retry-cleanup` for resolved blockers.
+Workers return the smallest complete decision-ready report directly to the main with log links.
 
 For difficult or broad questions, prefer parallel Explorers or Investigators
 (e.g., 2, 3, or more) when independent evidence can improve coverage and result
@@ -193,9 +192,10 @@ blocker.
   repeatedly ask for already available evidence. Use lifecycle events and
   appropriately long waits. Use `list_agents` only to resolve genuine
   terminal-state uncertainty.
-- Leave routine checks, large output, command selection, and initial failure
-  diagnosis with the responsible worker. Return failed or ambiguous operational
-  evidence to it instead of starting a main-agent diagnostic loop.
+- Leave routine checks and initial diagnosis with the worker. Return failed or
+  ambiguous operational evidence to it.
+- Keep ordinary work with the Default Executor. Route substantiated reasoning
+  stalls through applicable checkpoint and admission rules before changing ownership.
 - When Tester finds an ordinary production defect, forward its focused evidence
   to the owning Executor for repair, then return the repair delta to the
   independent Tester for recheck. Replace unavailable workers within capacity
@@ -214,7 +214,7 @@ blocker.
 
 - Fit worker concurrency to the session using `agent_lifecycle.md`.
 - Use at most one Senior Executor and one closure reporting owner per deployment.
-- Initial workers normally use `fork_turns="none"` and an explicit brief.
+- Use `fork_turns="none"` and an ordered brief. Use `fork_turns="all"` only with an explicit reason for essential context the brief cannot convey.
   Archivist context and closure assignments follow `archivist.md` and the
   current spawn schema.
 - Create and direct every production or verification worker yourself.
