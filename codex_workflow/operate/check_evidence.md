@@ -5,6 +5,40 @@ to reuse a check result. It requires Python 3.11 or newer and Git, runs the
 requested executable with an argument list (without a shell), and stores one
 JSON record per run in the evidence directory.
 
+## Default for repeatable checks
+
+Use **ensure** with the exact command and current versions. It reuses matching
+evidence or runs the supplied check when evidence is missing or stale. A reused
+failure retains its nonzero exit code. The helper keeps a separate log for each
+run in the evidence directory by default. Supply **--inputs-complete** only
+after accounting for external inputs. Without it, a successful run cannot
+pass acceptance. Declare ignored or external inputs with **--input** and relevant
+versions with **--dependency**. Use **--fresh-required** for mandatory fresh
+checks. Only use **ensure** for checks safe to repeat.
+
+    python -B WORKFLOW_RUNTIME/check_evidence.py ensure --evidence-dir .task/check-evidence --check unit --root . --inputs-complete --tool-version python=3.13 -- python -m unittest discover -s tests
+
+Replace the example version with the actual version. The JSON reports **reused**
+or **ran**, with a record and log reference. A nonzero exit blocks acceptance.
+Run the gate for all required checks after completing them.
+
+For cleanup, use a separate check and a command that cleans only resources
+owned by the task. If it returns the declared blocked code, **ensure** stops
+without retrying it. Once the resource is available, explicitly retry only that
+cleanup with the same command and blocked code. The retry requires a prior
+blocked record and preserves earlier logs.
+
+    python -B WORKFLOW_RUNTIME/check_evidence.py ensure --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py retry-cleanup --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check unit --check cleanup
+
+Retry only after resolving the blocker. If the command changes, review the new
+cleanup and use an explicit **run** for the new command. Recheck affected tests
+with **ensure** if their inputs changed. The gate checks recorded input state;
+use **ensure** with current declared tool and dependency versions before it.
+
+## Individual operations
+
 Run a check:
 
     python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check unit --root . --inputs-complete --tool-version python=3.13 --env PYTHONPATH --log .task/logs/unit.log -- python -m unittest discover -s scripts
