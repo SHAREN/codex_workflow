@@ -314,13 +314,15 @@ def compile_rows(
     start: datetime,
     end: datetime,
     warnings: list[str],
+    usage_by_session: dict[str, Usage] | None = None,
 ) -> list[Row]:
     grouped_usage: dict[str, Usage] = defaultdict(Usage)
     grouped_tasks: dict[str, set[str]] = defaultdict(set)
     first_activity: dict[str, datetime] = {}
 
     for child in descendants(root.session_id, index):
-        usage = aggregate_session(child, start, end, warnings)
+        usage = (usage_by_session[child.session_id] if usage_by_session is not None
+                 else aggregate_session(child, start, end, warnings))
         spawned_in_window = start <= child.timestamp <= end
         if not spawned_in_window and usage.rollouts == 0:
             continue
@@ -336,7 +338,9 @@ def compile_rows(
         for role, usage in grouped_usage.items()
     ]
     rows.sort(key=lambda row: (row.first_activity, row.agent))
-    rows.append(Row("main agent", 1, aggregate_session(root, start, end, warnings), start))
+    root_usage = (usage_by_session[root.session_id] if usage_by_session is not None
+                  else aggregate_session(root, start, end, warnings))
+    rows.append(Row("main agent", 1, root_usage, start))
     return rows
 
 
@@ -514,6 +518,7 @@ def profile_deployment(
     start: datetime,
     cutoff: datetime,
     warnings: list[str],
+    usage_by_session: dict[str, Usage] | None = None,
 ) -> dict[str, Any]:
     """Profile local rollout metadata without reading message text."""
     sessions = [root, *descendants(root.session_id, index)]
@@ -521,7 +526,12 @@ def profile_deployment(
     observed_end = start
     for session in sessions:
         selected: list[dict[str, Any]] = []
+        standard_usage = Usage()
         for record in iter_jsonl(session.path, warnings):
+            if usage_by_session is not None:
+                usage = usage_from_record(record, session.path)
+                if usage is not None and start <= record_time(record, path=session.path) <= cutoff:
+                    standard_usage.add(usage)
             raw_timestamp = record.get("timestamp")
             if isinstance(raw_timestamp, str) and raw_timestamp:
                 try:
@@ -583,6 +593,8 @@ def profile_deployment(
                     marker["payload"] = {"type": payload.get("type")}
                 selected.append(marker)
         records_by_session[session.session_id] = selected
+        if usage_by_session is not None:
+            usage_by_session[session.session_id] = standard_usage
     timestamps_by_session: dict[str, dict[int, datetime | None]] = {}
     events_by_session: dict[
         str, list[tuple[dict[str, Any], datetime | None, Usage | None]]
@@ -957,6 +969,20 @@ def json_output(
     return json.dumps(payload, indent=2, sort_keys=True)
 
 
+def write_profile(path: Path, profile: dict[str, Any]) -> None:
+    if not path.is_absolute() or path.is_symlink():
+        raise ReportError("profile output must be a new absolute path outside Git repositories")
+    path = path.resolve()
+    if any((parent / ".git").exists() for parent in path.parents):
+        raise ReportError("profile output must be outside Git repositories")
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(profile, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+    except OSError as error:
+        raise ReportError(f"cannot create profile output: {error}") from error
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--deployment-id", required=True)
@@ -975,6 +1001,7 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report local token, tool, wait, compaction, and replay metadata",
     )
+    result.add_argument("--profile-output", type=Path, help="write an aggregate JSON profile to a new absolute path outside Git repositories")
     return result
 
 
@@ -1019,6 +1046,8 @@ def main(argv: list[str] | None = None) -> int:
             start = find_boundary(root, args.deployment_id, warnings)
         if start > end:
             raise ReportError("deployment start is after report cutoff")
+        if args.profile and args.profile_output is not None:
+            raise ReportError("--profile and --profile-output cannot be combined")
         if args.profile:
             profile = profile_deployment(root, index, start, end, warnings)
             profile["deployment_id"] = args.deployment_id
@@ -1027,7 +1056,15 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(profile_markdown(profile))
             return 0
-        rows = compile_rows(root, index, start, end, warnings)
+        usage_by_session = None
+        profile = None
+        if args.profile_output is not None:
+            usage_by_session = {}
+            profile = profile_deployment(root, index, start, end, list(warnings), usage_by_session)
+            profile["deployment_id"] = args.deployment_id
+        rows = compile_rows(root, index, start, end, warnings, usage_by_session)
+        if profile is not None:
+            write_profile(args.profile_output, profile)
         if args.format == "json":
             print(json_output(args.deployment_id, root, start, end, rows, warnings))
         else:
