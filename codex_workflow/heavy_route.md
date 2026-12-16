@@ -137,11 +137,9 @@ its package well. Leave bounded discovery, command selection, implementation,
 deployment, self-check, and ordinary troubleshooting with that worker. Give
 Senior unresolved hard-decision context when solving it is the assignment.
 
-Give Tester acceptance intent, risks, contracts, boundaries, evidence, and any
-required gates. Let it independently assess the evidence and close material
-gaps using `check_evidence.py ensure` and `retry-cleanup` for resolved blocked
-cleanup. Require every worker to return the smallest complete decision-ready report directly to the
-main and reference raw logs or bulky artifacts instead of copying them.
+Give Tester intent, risks, contracts, boundaries, evidence and required gates.
+It closes gaps with `check_evidence.py ensure` or `retry-cleanup` for resolved blockers.
+Workers return the smallest complete decision-ready report directly to the main with log links.
 
 For difficult or broad questions, prefer parallel Explorers or Investigators
 (e.g., 2, 3, or more) when independent evidence can improve coverage and result
@@ -194,12 +192,10 @@ blocker.
   repeatedly ask for already available evidence. Use lifecycle events and
   appropriately long waits. Use `list_agents` only to resolve genuine
   terminal-state uncertainty.
-- Leave routine checks, large output, command selection, and initial failure
-  diagnosis with the responsible worker. Return failed or ambiguous operational
-  evidence to it instead of starting a main-agent diagnostic loop.
-- Keep ordinary work with the Default Executor. Route a substantiated reasoning
-  stall through the applicable checkpoint and admission rules before changing
-  ownership. Complex packages follow the applicable routing policy.
+- Leave routine checks and initial diagnosis with the worker. Return failed or
+  ambiguous operational evidence to it.
+- Keep ordinary work with the Default Executor. Route substantiated reasoning
+  stalls through applicable checkpoint and admission rules before changing ownership.
 - When Tester finds an ordinary production defect, forward its focused evidence
   to the owning Executor for repair, then return the repair delta to the
   independent Tester for recheck. Replace unavailable workers within capacity
@@ -218,9 +214,7 @@ blocker.
 
 - Fit worker concurrency to the session using `agent_lifecycle.md`.
 - Use at most one Senior Executor and one closure reporting owner per deployment.
-- Use `fork_turns="none"` and a concise, ordered brief for initial workers.
-  Use `fork_turns="all"` only for an explicitly identified essential context
-  that the brief and references cannot convey, preserving independence.
+- Use `fork_turns="none"` and an ordered brief. Use `fork_turns="all"` only with an explicit reason for essential context the brief cannot convey.
   Archivist context and closure assignments follow `archivist.md` and the
   current spawn schema.
 - Create and direct every production or verification worker yourself.
