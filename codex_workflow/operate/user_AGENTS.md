@@ -41,7 +41,9 @@ result only when its recorded inputs still match; incomplete or unstable
 evidence requires another run. Mandatory fresh checks still run even when an
 earlier record passed.
 Use `ensure` for repeatable checks and `retry-cleanup` for a resolved blocked
-cleanup. The independent Tester assesses existing evidence and closes material
+cleanup. Bind test cleanup with `--cleanup-for TEST` and require both checks
+with `gate --check TEST --check CLEANUP --require-cleanup CLEANUP=TEST`.
+The independent Tester assesses existing evidence and closes material
 gaps without repeating established discovery.
 
 ## Route Selection

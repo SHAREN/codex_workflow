@@ -20,6 +20,10 @@ checks. Only use **ensure** for checks safe to repeat.
 
 Replace the example version with the actual version. The JSON reports **reused**
 or **ran**, with a record and log reference. A nonzero exit blocks acceptance.
+If the executable cannot start, the helper returns 2 and records **start_failed**
+with no process exit code. This attempt supersedes an older pass; fix the
+launcher and run **ensure** again. If evidence storage itself fails, do not
+rely on earlier records. **inspect** alone never creates an attempt.
 Run the gate for all required checks after completing them.
 
 For cleanup, use a separate check and a command that cleans only resources
@@ -32,9 +36,23 @@ recorded inputs. If the worktree or inputs changed, review the cleanup and
 use an explicit **run** instead. Older records without worktree identity cannot
 authorize a retry or be reused.
 
-    python -B WORKFLOW_RUNTIME/check_evidence.py ensure --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
-    python -B WORKFLOW_RUNTIME/check_evidence.py retry-cleanup --evidence-dir .task/check-evidence --check cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
-    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check unit --check cleanup
+    python -B WORKFLOW_RUNTIME/check_evidence.py ensure --evidence-dir .task/check-evidence --check cleanup --cleanup-for unit --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py retry-cleanup --evidence-dir .task/check-evidence --check cleanup --cleanup-for unit --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check unit --check cleanup --require-cleanup cleanup=unit
+
+For test-owned resources, pass **--cleanup-for TEST** on every cleanup
+operation (including **inspect** and **retry-cleanup**). The cleanup input
+includes the latest test record's name and digest from this worktree.
+Reusing a test keeps that binding; a new attempt, even with identical inputs,
+requires new cleanup. An old blocked retry cannot switch attempts. Review
+ownership before an explicit **run** if the old cleanup is still blocked.
+
+On **gate**, list both IDs with **--check** and require their relationship
+with **--require-cleanup CLEANUP=TEST**. Repeat for separate cleanup IDs.
+The gate always checks a recorded binding. Requiring it explicitly also
+rejects an unbound or differently bound result. Independent checks and
+older unbound records retain their original semantics without this option;
+no relationship is inferred from names, timestamps or the blocked exit code.
 
 Retry only after resolving the blocker. If the command changes, review the new
 cleanup and use an explicit **run** for the new command. Recheck affected tests
@@ -105,8 +123,8 @@ process to release a profile.
 Run tests and cleanup as separate checks:
 
     python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check browser-tests --root . --inputs-complete --tool-version python=3.13 --log .task/check-evidence/browser-tests.log -- python -m unittest discover -s tests
-    python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check browser-cleanup --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 --log .task/check-evidence/browser-cleanup.log -- python cleanup_owned_profile.py
-    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check browser-tests --check browser-cleanup
+    python -B WORKFLOW_RUNTIME/check_evidence.py run --evidence-dir .task/check-evidence --check browser-cleanup --cleanup-for browser-tests --root . --inputs-complete --tool-version python=3.13 --blocked-exit-code 75 --log .task/check-evidence/browser-cleanup.log -- python cleanup_owned_profile.py
+    python -B WORKFLOW_RUNTIME/check_evidence.py gate --evidence-dir .task/check-evidence --root . --check browser-tests --check browser-cleanup --require-cleanup browser-cleanup=browser-tests
 
 The cleanup command must return 0 after cleanup, and may use the declared
 **--blocked-exit-code** when an owned temporary file is still in use. Its exact

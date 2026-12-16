@@ -202,7 +202,7 @@ def _read_checks(evidence_dir: Path, root: Path, checkout: dict[str, object]) ->
     for path in sorted(evidence_dir.glob("*.json")):
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError):
             invalid += 1
             continue
         if (
@@ -234,9 +234,17 @@ def _read_checks(evidence_dir: Path, root: Path, checkout: dict[str, object]) ->
     results: list[dict[str, object]] = []
     for check, (finished_at, path, record) in sorted(latest.items()):
         revision = record.get("revision")
+        inputs = record.get("inputs")
+        binding = inputs.get("cleanup_for") if isinstance(inputs, dict) else None
+        target = binding.get("check") if isinstance(binding, dict) else None
+        attempt = latest.get(target) if isinstance(target, str) else None
         if not isinstance(head, str) or not isinstance(revision, str):
             freshness = "unknown"
         elif revision != head:
+            freshness = "stale"
+        elif binding is not None and (
+            not attempt or binding != check_evidence.attempt_reference(attempt[1], attempt[2])
+        ):
             freshness = "stale"
         elif (
             dirty
@@ -278,6 +286,7 @@ def _read_cleanup(
     root: Path,
     checkout: dict[str, object],
     check_id: str | None,
+    cleanup_for: str | None = None,
 ) -> dict[str, object]:
     source = _display_path(evidence_dir, root)
     if not check_id:
@@ -292,7 +301,11 @@ def _read_cleanup(
         }
     try:
         summary, _status = check_evidence.gate_check(
-            argparse.Namespace(root=root, evidence_dir=evidence_dir, checks=[check_id])
+            argparse.Namespace(
+                root=root, evidence_dir=evidence_dir,
+                checks=[check_id, cleanup_for] if cleanup_for is not None else [check_id],
+                require_cleanup=[f"{check_id}={cleanup_for}"] if cleanup_for is not None else [],
+            )
         )
         result = summary["checks"][0]
     except (OSError, ValueError, KeyError, TypeError):
@@ -324,7 +337,7 @@ def _read_cleanup(
         record_path = root / record_path
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         record = None
     if not isinstance(record, dict) or record.get("check") != check_id:
         return {
@@ -503,13 +516,14 @@ def build_status(
     queue_db: Path | None = None,
     task_id: str | None = None,
     cleanup_check_id: str | None = None,
+    cleanup_for: str | None = None,
 ) -> dict[str, object]:
     checkout = _read_checkout(project.expanduser().resolve())
     root = Path(str(checkout.get("root", project.expanduser().resolve())))
     checks_path = evidence_dir or root / ".task" / "check-evidence"
     checks = _read_checks(checks_path.expanduser().resolve(strict=False), root, checkout)
     cleanup = _read_cleanup(
-        checks_path.expanduser().resolve(strict=False), root, checkout, cleanup_check_id
+        checks_path.expanduser().resolve(strict=False), root, checkout, cleanup_check_id, cleanup_for
     )
     pull_request = _read_merge_task(merge_db, task_id, checkout)
     queue = _read_queue(queue_db, pull_request)
@@ -539,6 +553,7 @@ def register_parser(commands: argparse._SubParsersAction) -> None:
     cli.add_argument("--queue-db", type=Path)
     cli.add_argument("--task")
     cli.add_argument("--cleanup-check-id", help="exact cleanup check ID from check evidence")
+    cli.add_argument("--cleanup-for", metavar="TEST", help="require cleanup for the latest TEST attempt")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -549,6 +564,7 @@ def run(args: argparse.Namespace) -> int:
         queue_db=args.queue_db,
         task_id=args.task,
         cleanup_check_id=args.cleanup_check_id,
+        cleanup_for=getattr(args, "cleanup_for", None),
     )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0
@@ -562,4 +578,5 @@ if __name__ == "__main__":
     parser.add_argument("--queue-db", type=Path)
     parser.add_argument("--task")
     parser.add_argument("--cleanup-check-id")
+    parser.add_argument("--cleanup-for")
     raise SystemExit(run(parser.parse_args()))

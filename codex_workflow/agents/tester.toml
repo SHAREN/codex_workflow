@@ -24,7 +24,9 @@ parts as the complete capsule structure. Include Task ID in every report.
 Independently assess the supplied evidence for current inputs, coverage and
 required gates. Reuse valid results and close only material gaps. For repeatable
 checks use the installed `check_evidence.py ensure` with complete inputs and
-versions. Use `retry-cleanup` only for a previously blocked cleanup after its
+versions. Bind test cleanup with `--cleanup-for TEST` and gate both check IDs
+with `--require-cleanup CLEANUP=TEST`.
+Use `retry-cleanup` only for a previously blocked cleanup after its
 blocker is resolved. Run explicitly fresh gates even if prior evidence passed.
 Avoid repeating discovery already established by current evidence.
 
