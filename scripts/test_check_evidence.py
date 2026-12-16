@@ -375,6 +375,59 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual(status, evidence.GATE_BLOCKED_EXIT_CODE)
         self.assertEqual(gate["checks"][0]["status"], "stale")
 
+    def _ensure_cli(self, action="ensure", *, check="unit", command=None, complete=True,
+                    fresh=False, blocked=None, inputs=()):
+        args = [sys.executable, "-B", str(PACKAGE / "runtime" / "check_evidence.py"),
+                action, "--root", str(self.root), "--evidence-dir", str(self.evidence_dir),
+                "--check", check, "--tool-version", f"python={platform.python_version()}"]
+        if complete:
+            args.append("--inputs-complete")
+        if fresh:
+            args.append("--fresh-required")
+        if blocked is not None:
+            args.extend(["--blocked-exit-code", str(blocked)])
+        for path in inputs:
+            args.extend(["--input", str(path)])
+        args.extend(["--", *(command or self.command)])
+        result = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
+        return json.loads(result.stdout or result.stderr), result.returncode
+
+    def test_ensure_reuses_only_current_passing_evidence(self) -> None:
+        first, status = self._ensure_cli()
+        self.assertEqual((first["decision"], status), ("ran", 0))
+        reused, status = self._ensure_cli()
+        self.assertEqual((reused["decision"], status), ("reused", 0))
+        self.assertEqual(reused["prior"]["path"], first["record"])
+        fresh, status = self._ensure_cli(fresh=True)
+        self.assertEqual((fresh["decision"], status), ("ran", 0))
+        self.assertNotEqual(first["log"]["path"], fresh["log"]["path"])
+        (self.root / "source.txt").write_text("changed\n", encoding="utf-8")
+        changed, status = self._ensure_cli()
+        self.assertEqual((changed["decision"], status), ("ran", 0))
+        incomplete, status = self._ensure_cli(complete=False)
+        self.assertEqual((incomplete["decision"], status), ("ran", 4))
+
+    def test_retry_cleanup_does_not_repeat_tests_or_replace_diagnostics(self) -> None:
+        tests, status = self._ensure_cli(check="tests")
+        self.assertEqual(status, 0)
+        cleanup = self.outside
+        cleanup.write_text("print('busy')\nraise SystemExit(75)\n", encoding="utf-8")
+        command = [sys.executable, "-B", str(cleanup)]
+        blocked, status = self._ensure_cli(check="cleanup", command=command, blocked=75, inputs=[cleanup])
+        self.assertEqual((blocked["outcome"], status), ("blocked", 75))
+        again, status = self._ensure_cli(check="cleanup", command=command, blocked=75, inputs=[cleanup])
+        self.assertEqual((again["decision"], status), ("blocked", 4))
+        rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", blocked=75)
+        self.assertEqual(status, 2)
+        cleanup.write_text("print('done')\n", encoding="utf-8")
+        retried, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75, inputs=[cleanup])
+        self.assertEqual((retried["outcome"], status), ("passed", 0))
+        self.assertTrue((self.root / blocked["log"]["path"]).exists())
+        current_tests, status = self._ensure_cli(check="tests")
+        self.assertEqual((current_tests["decision"], status), ("reused", 0))
+        rejected, status = self._ensure_cli("retry-cleanup", check="cleanup", command=command, blocked=75)
+        self.assertEqual(status, 2)
+
     def test_incomplete_or_redacted_inputs_never_allow_reuse(self) -> None:
         record, _path, _status = self._run(complete=False)
         self.assertFalse(record["reusable"])

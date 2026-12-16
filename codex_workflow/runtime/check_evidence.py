@@ -788,6 +788,7 @@ def _record_current(
 ) -> tuple[bool, str]:
     if (
         record.get("outcome") != "passed"
+        or record.get("exit_code") != 0
         or record.get("reusable") is not True
         or record.get("stable_during_run") is not True
         or record.get("coverage_complete") is not True
@@ -857,6 +858,60 @@ def _record_current(
     if current["input_fingerprint"] != record.get("input_fingerprint_after"):
         return False, "code, dependency, tool, or environment inputs changed"
     return True, "inputs match the recorded result"
+
+
+def ensure_check(
+    args: argparse.Namespace, *, retry_cleanup: bool = False
+) -> tuple[dict[str, object], int]:
+    """Reuse a matching result or explicitly run the supplied check."""
+    inspection = inspect_check(args)
+    prior = inspection.get("prior")
+    if retry_cleanup:
+        if (
+            args.blocked_exit_code is None
+            or not isinstance(prior, dict)
+            or prior.get("outcome") != "blocked"
+        ):
+            raise EvidenceError(
+                "retry-cleanup requires a prior blocked result and --blocked-exit-code"
+            )
+        directory = args.evidence_dir.expanduser().resolve(strict=False)
+        records = _record_files(directory, args.check)
+        latest = records[-1][2]
+        command, redacted = _safe_command(args.command)
+        if (
+            redacted
+            or latest.get("command") != command
+            or latest.get("blocked_exit_code") != args.blocked_exit_code
+        ):
+            raise EvidenceError(
+                "cleanup command or blocked exit-code policy differs from the blocked result"
+            )
+    elif isinstance(prior, dict) and prior.get("outcome") == "blocked":
+        return {
+            "decision": "blocked", "check": args.check, "prior": prior,
+            "reason": "use retry-cleanup to retry the blocked check",
+        }, GATE_BLOCKED_EXIT_CODE
+
+    if not retry_cleanup and inspection["decision"] == "reuse":
+        assert isinstance(prior, dict)
+        return {
+            "decision": "reused", "check": args.check, "prior": prior,
+            "outcome": prior["outcome"],
+        }, int(prior["exit_code"])
+
+    # Keep prior diagnostics intact when a check is run again.
+    if args.log is None or args.log.exists():
+        args.log = args.evidence_dir / f"{args.check.replace(':', '_')}-{uuid.uuid4().hex}.log"
+    record, path, status = run_check(args)
+    if status == 0 and not record["reusable"]:
+        status = GATE_BLOCKED_EXIT_CODE
+    return {
+        "decision": "ran", "check": args.check, "outcome": record["outcome"],
+        "exit_code": record["exit_code"], "reusable": record["reusable"],
+        "duration_ms": record["duration_ms"], "log": record["log"],
+        "record": _display_path(path, args.root.expanduser().resolve(strict=False)),
+    }, status
 
 
 def gate_check(args: argparse.Namespace) -> tuple[dict[str, object], int]:
@@ -934,6 +989,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     _add_common_arguments(inspect_parser)
     inspect_parser.add_argument("--fresh-required", action="store_true")
+    for action in ("ensure", "retry-cleanup"):
+        action_parser = actions.add_parser(
+            action, help="reuse or run a check" if action == "ensure" else "retry a blocked cleanup"
+        )
+        _add_common_arguments(action_parser)
+        action_parser.add_argument("--fresh-required", action="store_true")
     gate_parser = actions.add_parser(
         "gate", help="block acceptance until required checks have current passing evidence"
     )
@@ -944,6 +1005,10 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
     try:
+        if args.action in {"ensure", "retry-cleanup"}:
+            result, status = ensure_check(args, retry_cleanup=args.action == "retry-cleanup")
+            print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+            return status
         if args.action == "run":
             record, path, status = run_check(args)
             root = args.root.expanduser().resolve(strict=False)
