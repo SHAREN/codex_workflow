@@ -99,6 +99,20 @@ class MarkerTests(unittest.TestCase):
         self.assertNotIn("codex_workflow --enable", instructions)
         self.assertFalse((PACKAGE / "AGENTS.md").exists())
 
+    def test_common_prompt_routes_to_first_run_check_diagnostics(self) -> None:
+        entry = (PACKAGE / "operate" / "user_AGENTS.md").read_text(encoding="utf-8")
+        guide = (PACKAGE / "operate" / "check_evidence.md").read_text(encoding="utf-8")
+        self.assertLess(len(entry), 3500)
+        self.assertIn("Before running, assessing or handing off tests, builds or checks", entry)
+        self.assertIn("~/.codex/codex_workflow/operate/check_evidence.md", entry)
+        self.assertIn("First-run check diagnostics", entry)
+        details = " ".join(guide.split("## First-run check diagnostics\n", 1)[1].split())
+        for duty in ("detailed diagnostics from the first run", "preserve the command's exit status",
+                     "exclude secrets and sensitive data", "authorized workers", "independent judgment",
+                     "keep mandatory coverage intact", "through diagnosis and acceptance"):
+            self.assertIn(duty, details.lower())
+        self.assertNotIn("detailed diagnostics from the first", entry)
+
     def test_operational_policies_are_compact_and_knowledge_aware(self) -> None:
         policies = {
             name: (PACKAGE / name).read_text(encoding="utf-8")
