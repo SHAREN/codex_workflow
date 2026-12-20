@@ -141,3 +141,26 @@ changed, rerun the affected check. Use **--fresh-required** for any mandatory
 fresh check even when its prior record matches. Run **gate** again after
 cleanup; changed code or incomplete/stale evidence keeps overall acceptance
 blocked.
+
+## First-run check diagnostics
+
+On every route, the agent running a long or high-output test, build, or check
+(including Executors and Testers) keeps detailed diagnostics from the first
+run. Reuse an adequate tool report or capture stdout and stderr in task
+scratch before output truncation. Preserve the command's exit status even
+when piping output. Short checks with complete output need no extra file.
+Exclude secrets and sensitive data before writing or sharing. If full capture
+is unsafe, retain safe diagnostic details and report the gap.
+
+Return a short summary with the check, input revision or state, outcome,
+duration and counts when available, failing cases, and a log reference.
+Read only relevant excerpts. Share the reference with authorized workers
+through the main agent, or send a sanitized excerpt if they lack access.
+The Tester retains independent judgment.
+
+Consult existing evidence before rerunning. Repeat only affected checks for
+changed inputs or environment, fix verification, suspected flakiness, missing
+diagnostics, or a required fresh result. Keep mandatory coverage intact.
+Use the existing scratch registry and cleanup process where available.
+Keep logs through diagnosis and acceptance, then remove temporary copies
+according to the project's retention rules.
