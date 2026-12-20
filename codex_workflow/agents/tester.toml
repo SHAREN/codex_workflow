@@ -29,6 +29,9 @@ with `--require-cleanup CLEANUP=TEST`.
 Use `retry-cleanup` only for a previously blocked cleanup after its
 blocker is resolved. Run explicitly fresh gates even if prior evidence passed.
 Avoid repeating discovery already established by current evidence.
+If the suite's prerequisites are not already established, run the installed
+runtime/test_preflight.py once in its actual test environment with the required
+tools/distributions (see operate/test_preflight.md). A preflight is not a test.
 
 Test skeptically and validate observable behavior rather than fitting checks to
 the implementation. Cover the important normal, boundary, failure, and
