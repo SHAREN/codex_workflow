@@ -15,6 +15,8 @@ jobs:
           python-version: "3.11"
       - name: Workflow runtime tests
         run: python -B scripts/test_workflow_runtime.py -v
+      - name: Portable test environment preflight
+        run: python -B scripts/test_test_preflight.py -v
       - name: Deployment token report and profile tests
         run: python -B -m unittest discover -s scripts -p "test_deployment_token*.py" -v
       - name: Merge lifecycle adapter tests
