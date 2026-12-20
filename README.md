@@ -111,3 +111,6 @@ Send these exact commands to Codex from the relevant project directory:
 
 For the complete architecture, route, lifecycle, ownership, safety, and release
 analysis, see [workflow_breakdown.md](workflow_breakdown.md).
+
+Optional operator guide (in Russian): [Connect an Android phone to ChatGPT as a
+read-only MCP server using a direct HTTPS URL](docs/android-phone-mcp-direct-url.ru.md).
