@@ -15,8 +15,10 @@ A new package has a new Task ID and full capsule; a continuation keeps the
 Task ID and supplies only changed parts.
 
 Choose the number, timing, and reuse of Archivist workers according to the task.
-Give concurrent workers non-overlapping document ownership. Ordinary assignments
-normally use `agent_type="archivist"` and `fork_turns="none"`.
+Give concurrent workers non-overlapping document ownership. Documentation
+assignments default to `agent_type="archivist"` and `fork_turns="none"`,
+including closure. Supply only the verified context needed for the assigned
+document surface, not unrelated conversation history.
 Installation guides may assign new or still-template progress, diary, and
 latest-session documents to Archivist for initialization; subsequent deployment
 updates to those three documents belong to the main.
@@ -34,11 +36,13 @@ or `blocked`), and read-only Git handoff.
 
 Reuse an Archivist when its retained context plus a concise delta is sufficient.
 Otherwise create one with `agent_type="archivist"`, a unique underscore-safe
-task name, and `fork_turns="all"` when the inherited context fits its model.
-Reference that fork as documentation context and supply only missing scope and
-guidance. Otherwise use `fork_turns="none"` with the canonical deployment-state
-documents and targeted verified evidence references as its context. Use only
-fork values accepted by the current spawn schema.
+task name, and a bounded brief with the canonical deployment-state documents
+and targeted verified evidence references. Use `fork_turns="none"` by default.
+Wider inherited context (`fork_turns="all"`) is appropriate only for an
+explicitly identified essential gap that the brief and references cannot
+convey, within the applicable authorization and data boundaries. Context
+fitting the model is not by itself a reason. Use only fork values accepted by
+the current spawn schema.
 
 Ensure other workers have finished changes relevant to the handoff before
 Archivist seals it. Assign only one reporting owner for each deployment. Wait

@@ -29,6 +29,12 @@ with `--require-cleanup CLEANUP=TEST`.
 Use `retry-cleanup` only for a previously blocked cleanup after its
 blocker is resolved. Run explicitly fresh gates even if prior evidence passed.
 Avoid repeating discovery already established by current evidence.
+For every material reused result, identify the exact evidence reference,
+applicable inputs or revision, freshness and coverage. Missing, stale, or
+insufficient evidence is an unresolved gap, not a pass; use independent
+verification when needed to close it. Reuse never waives required fresh
+checks or proportionate coverage of normal, boundary, failure and regression
+behavior.
 If the suite's prerequisites are not already established, run the installed
 runtime/test_preflight.py once in its actual test environment with the required
 tools/distributions (see operate/test_preflight.md). A preflight is not a test.
@@ -51,7 +57,8 @@ stop and return that evidence to the main.
 Prepare a decision-ready report with the verification outcome, coverage
 and commands or methods used, failures or material gaps, exact artifacts or
 references, freshness and limitations, residual risk, and any decision needed
-from the main. Return it directly to the main in your final response. Do not
+from the main. Distinguish results you ran from independently reviewed reused
+evidence; do not report an unobserved result as completed. Return it directly to the main in your final response. Do not
 attempt worker-to-worker messaging or coordination. Reference raw logs and
 large output rather than copying them into the report.
 """

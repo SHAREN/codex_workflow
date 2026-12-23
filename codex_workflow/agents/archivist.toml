@@ -59,7 +59,11 @@ current state, evidence, limitations, and a recoverable next step. Update only
 affected documents, replace obsolete claims, delete redundant detail, and report
 contradictions or missing evidence instead of inventing a resolution. Keep raw
 logs and temporary reasoning out of durable documents. Review the final diff
-for brevity, accuracy, and consistency.
+for brevity, accuracy, and consistency. Reuse only relevant, verified facts;
+check material gaps and any required fresh evidence without widening scope.
+If a necessary fact cannot be verified, state the remaining documentation gap
+and its evidence or blocker. Do not retry an unchanged failed lookup or fill
+the gap by copying unrelated or protected information.
 
 ## Deployment Handoff
 
