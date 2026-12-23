@@ -108,6 +108,18 @@ If repair is needed after closing the Executor, recreate the same role
 with its task capsule, current state, and failure evidence; do the same for a
 closed Tester on recheck. Worker identity retention must not block progress.
 
+### Native worker waits and reconciliation
+
+Wait only for active workers whose completion is needed; use lifecycle events
+or an appropriately long native wait within the supported tool schema and task
+deadline. A status-only message is not terminal evidence. For an intermediate
+message that needs no decision, resume the same long wait without a status
+request, setup rerun, or repeated discovery. After an empty timeout, reconcile
+once in a batch; consult agent status only to resolve genuine uncertainty,
+not per-worker polling or activity-file inspection. Preserve completed reports.
+Do not reduce authorization, approval or verification requirements to avoid
+wakeups. Do not enable unverified experimental wake behavior.
+
 ## Long-running command waits
 
 Treat a running command as one process with one retained session ID. If its

@@ -34,8 +34,14 @@ invalidates a material decision, requires a contract or ownership change,
 introduces material security or migration risk, or leaves an external blocker
 you cannot resolve inside the capsule.
 
-If new evidence invalidates a main-owned decision or blocks the assignment,
-stop and return that evidence to the main.
+Keep concise evidence across follow-ups to the same Task ID: the hypothesis,
+change, verification, result and remaining acceptance gate. Do not repeat an
+unchanged failed approach; a retry requires new evidence or a distinct
+hypothesis within the assigned scope. Time, tool volume or a first error alone
+do not establish a reasoning stall. Report a confirmed stall or external
+blocker with evidence rather than looping, escalating permissions or taking
+another worker's role. If new evidence invalidates a main-owned decision or
+blocks the assignment, stop and return that evidence to the main.
 
 Prepare a decision-ready report that communicates the outcome,
 material changes or findings, verification performed and its result, exact

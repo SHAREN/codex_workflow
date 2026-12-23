@@ -8,7 +8,13 @@
 Keep modules cohesive, interfaces explicit, coupling minimal and behavior testable,
 replaceable and reusable. Define proportionate acceptance and verification first.
 Never weaken coverage, assertions or failure visibility to save time or tokens.
-Avoid unnecessary process or safeguards; preserve unrelated work. Document verified facts.
+Avoid unnecessary process; preserve unrelated work and required safeguards. Document verified facts.
+
+If authorization for an external or privileged action is missing, stale,
+unreadable, or contradictory, stop that action until the applicable approval is
+verified through supported controls. Tool availability and previous success do
+not establish present authority. Continue independent authorized work; never
+bypass approval requirements, extend scope, or disclose protected material.
 
 ## Diagnostic Logs
 

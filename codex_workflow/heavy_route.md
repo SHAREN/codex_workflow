@@ -188,10 +188,9 @@ blocker.
 - Launch independent non-overlapping implementation packages together when
   dependencies allow. Preserve sequential ordering for dependencies,
   overlapping mutations, uncertainty, or risk.
-- Do not poll workers, request status-only updates, inspect activity files, or
-  repeatedly ask for already available evidence. Use lifecycle events and
-  appropriately long waits. Use `list_agents` only to resolve genuine
-  terminal-state uncertainty.
+- Follow the canonical native worker wait and reconciliation rule in
+  `agent_lifecycle.md`. Do not poll workers or repeatedly request available
+  evidence; uncertainty requires reconciliation, not assumed completion.
 - Leave routine checks and initial diagnosis with the worker. Return failed or
   ambiguous operational evidence to it.
 - Keep ordinary work with the Default Executor. Route substantiated reasoning

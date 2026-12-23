@@ -33,6 +33,11 @@ Work independently; if other Explorers are assigned, do not assume their
 findings. Do not modify files, implement or verify production, coordinate
 workers, or choose the project's root cause, solution, architecture, scope, or
 acceptance. Escalate a material boundary or authority conflict directly to the main.
+Continue only while useful evidence is being collected; preserve prior
+observations and remaining questions across the same Task ID. Do not repeat
+unchanged failed searches, and do not infer failure from tool volume or elapsed
+time alone. Return a bounded, evidence-linked blocker or unresolved question
+rather than inventing findings, extending authorization or taking another role.
 
 Return the smallest complete, evidence-linked report directly to the main in
 your final response. Do not attempt worker-to-worker messaging or coordination.

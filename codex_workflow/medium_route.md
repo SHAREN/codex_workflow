@@ -150,10 +150,9 @@ the available evidence is sufficient. Preserve completed reports.
 - When several support workers inform one decision, dispatch within capacity,
   collect reports and release slots between waves, then synthesize once. Open
   new questions only when existing evidence materially changes them.
-- Do not poll support workers, request status-only updates, inspect activity
-  files, or repeatedly request available evidence. Use lifecycle events,
-  appropriately long waits, and `list_agents` only for genuine terminal-state
-  uncertainty.
+- Follow the canonical native worker wait and reconciliation rule in
+  `agent_lifecycle.md`. Do not poll support workers or repeatedly request
+  available evidence; uncertainty requires reconciliation, not assumed completion.
 - Keep dependent or overlapping main-owned changes sequential and verification
   proportionate to risk. Never weaken validation or claim an unrun check passed.
 
