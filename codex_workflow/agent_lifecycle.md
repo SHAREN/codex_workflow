@@ -79,6 +79,8 @@ preserves worker independence. Deployment closure follows `archivist.md`.
 2. Dispatch ready, independent tasks together up to available capacity. Wait
    for their reports using lifecycle events or an appropriate wait. Save each
    compact report and its evidence references before releasing the worker.
+   If completion races with the wait or its set is uncertain, use the worker
+   readiness check below before waiting.
 3. Reuse an idle worker only for compatible work in the same role. Send a full
    capsule with a new Task ID for a new package; a continuation keeps its Task
    ID and receives only the delta. Independent Explorer or Investigator angles
@@ -189,6 +191,52 @@ interactive session attached and send needed input through it. `wait_agent` is
 for workers, not shell processes. Use the matching wait for each handle:
 `write_stdin` for a unified-exec session ID, `functions.wait` for a still-running
 `functions.exec` cell ID, and `wait_agent` for a worker ID.
+
+## Worker readiness
+
+When completion races with a wait or its set is uncertain, make one read-only
+observation of the relevant outstanding worker turns. Match each worker and turn
+exactly. Collect terminal reports first, including aborted turns, and confirm
+native ownership and release separately. Missing, mismatched, or uncertain
+observations require native state reconciliation before waiting. Only wait on
+confirmed active turns. A turn may still finish after the check, so use the
+native wait result to confirm what happened. An empty set needs no wait.
+
+The example uses synthetic inputs to illustrate the decision. `complete` and
+`certain` must be true for a confirmed observation. The fields do not represent
+a platform API.
+
+```js
+function planWait(outstanding, snapshot) {
+  if (!Array.isArray(outstanding)) return "reconcile";
+  if (outstanding.length === 0) return "no_wait";
+  if (snapshot?.complete !== true || !Array.isArray(snapshot.workers)) return "reconcile";
+  const seen = new Set();
+  let terminal = false;
+  for (const pair of outstanding) {
+    const {worker, turn} = pair ?? {};
+    if (typeof worker !== "string" || !worker || typeof turn !== "string" || !turn) return "reconcile";
+    const key = JSON.stringify([worker, turn]);
+    if (seen.has(key)) return "reconcile";
+    seen.add(key);
+    const matches = snapshot.workers.filter(w => w?.worker === worker && w?.turn === turn);
+    if (matches.length !== 1 || matches[0].certain !== true) return "reconcile";
+    const {status} = matches[0];
+    if (status === "completed" || status === "aborted") terminal = true;
+    else if (status !== "active") return "reconcile";
+  }
+  if (snapshot.workers.length !== seen.size) return "reconcile";
+  return terminal ? "collect" : "wait_active";
+}
+```
+
+Carry progress and the last reviewed checkpoint across follow-ups of the same
+Task ID and defect. Keep independent tasks separate. Assess progress against
+the remaining acceptance criteria and record distinct failed approaches before
+declaring a reasoning stall. Response counts alone do not establish a stall.
+Reconcile an unresolved handoff and confirm ownership release before assigning
+the remaining work. For commands, use the bounded process wait above and
+readiness signals for external work, without repeated short sleeps.
 
 ## External merge and release waits
 
