@@ -9,9 +9,9 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -37,6 +37,7 @@ class Session:
     parent_id: str | None
     task_name: str | None
     role: str | None
+    segments: tuple[Path, ...] = ()
 
 
 @dataclass
@@ -159,20 +160,121 @@ def _optional_string(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def build_index(sessions_root: Path, warnings: list[str]) -> dict[str, Session]:
+def session_records(session: Session, warnings: list[str]) -> Iterator[dict[str, Any]]:
+    for path in session.segments or (session.path,):
+        yield from iter_jsonl(path, warnings)
+
+
+def _joined_session(matches: list[Session], warnings: list[str]) -> Session:
+    """Join only a proven abort followed by a new turn of the same session."""
+    ordered = sorted(matches, key=lambda session: session.timestamp)
+    identity = previous_end = None
+    previous_turns: set[str] = set()
+    for position, session in enumerate(ordered):
+        meta = None
+        times = []
+        lifecycle = []
+        error = f"duplicate rollout session ID: {session.session_id}"
+        for record in iter_jsonl(session.path, warnings):
+            payload = record.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            if record.get("type") == "session_meta":
+                if meta is not None:
+                    raise ReportError(error)
+                meta = payload
+            times.append(parse_time(record.get("timestamp"), field="segment timestamp"))
+            if record.get("type") == "event_msg" and payload.get("type") in {
+                "task_started", "task_complete", "turn_aborted", "task_aborted"
+            }:
+                lifecycle.append((payload.get("type"), payload.get("turn_id")))
+        fields = ("id", "session_id", "source", "thread_source", "originator", "cwd",
+                  "history_mode", "model_provider", "base_instructions")
+        shared = meta.get("session_id") if meta else None
+        if (not meta or meta.get("id") != session.session_id or
+                not isinstance(shared, str) or not shared.strip() or
+                (shared != session.session_id and not (session.parent_id and session.role)) or
+                ("parent_thread_id" in meta and meta["parent_thread_id"] != session.parent_id) or
+                any(key not in meta for key in fields) or not times or not lifecycle):
+            raise ReportError(error)
+        current = ([meta[key] for key in fields], meta.get("parent_thread_id"),
+                   session.parent_id, session.task_name, session.role)
+        if identity is not None and current != identity:
+            raise ReportError(error)
+        if position and (previous_end >= session.timestamp or min(times) < session.timestamp):
+            raise ReportError(error)
+        if position < len(ordered) - 1 and lifecycle[-1][0] not in {"turn_aborted", "task_aborted"}:
+            raise ReportError(error)
+        turns: set[str] = set()
+        active = None
+        for kind, turn in lifecycle:
+            if not isinstance(turn, str) or not turn:
+                raise ReportError(error)
+            if kind == "task_started":
+                if active is not None or turn in turns or turn in previous_turns:
+                    raise ReportError(error)
+                turns.add(turn)
+                active = turn
+            else:
+                if active != turn:
+                    raise ReportError(error)
+                active = None
+        previous_turns.update(turns)
+        identity = current
+        previous_end = max(times)
+    first = ordered[0]
+    return Session(first.session_id, first.path, first.timestamp, first.parent_id,
+                   first.task_name, first.role, tuple(session.path for session in ordered))
+
+
+def build_index(
+    sessions_root: Path, warnings: list[str], *,
+    root_id: str | None = None, caller_id: str | None = None,
+) -> dict[str, Session]:
     if not sessions_root.is_dir():
         raise ReportError(f"Codex sessions directory is missing: {sessions_root}")
-    result: dict[str, Session] = {}
+    candidates: dict[str, list[Session]] = defaultdict(list)
     for path in sessions_root.rglob("*.jsonl"):
         if not path.is_file():
             continue
         session = session_from_path(path, warnings)
         if session is None:
             continue
-        previous = result.get(session.session_id)
-        if previous is not None and previous.path != session.path:
-            raise ReportError(f"duplicate rollout session ID: {session.session_id}")
-        result[session.session_id] = session
+        candidates[session.session_id].append(session)
+
+    def unique(session_id: str) -> Session | None:
+        matches = candidates.get(session_id, [])
+        if len(matches) > 1:
+            return _joined_session(matches, warnings)
+        return matches[0] if matches else None
+
+    if root_id is None and caller_id is None:
+        return {key: unique(key) for key in candidates}
+    if root_id is None:
+        caller = unique(caller_id)
+        if caller is None:
+            return {}
+        root_id = caller.parent_id
+        if root_id is None:
+            return {caller.session_id: caller}
+
+    # Include every candidate parent edge so conflicting in-scope IDs fail closed.
+    by_parent: dict[str, set[str]] = defaultdict(set)
+    for matches in candidates.values():
+        for session in matches:
+            if session.parent_id:
+                by_parent[session.parent_id].add(session.session_id)
+    result: dict[str, Session] = {}
+    pending = deque([root_id])
+    visited: set[str] = set()
+    while pending:
+        session_id = pending.popleft()
+        if session_id in visited:
+            continue
+        visited.add(session_id)
+        session = unique(session_id)
+        if session is not None:
+            result[session_id] = session
+            pending.extend(by_parent.get(session_id, ()))
     return result
 
 
@@ -210,9 +312,9 @@ def find_boundary(
     root: Session, deployment_id: str, warnings: list[str]
 ) -> datetime:
     marker = f"{MARKER_PREFIX} {deployment_id}"
-    marker_pattern = re.compile(re.escape(marker) + r"(?![a-z0-9_-])")
+    marker_pattern = re.compile(re.escape(marker) + r"(?![A-Za-z0-9_-])")
     marker_times: list[datetime] = []
-    for record in iter_jsonl(root.path, warnings):
+    for record in session_records(root, warnings):
         texts = message_texts(record, roles=frozenset({"assistant"}))
         if any(marker_pattern.search(text) for text in texts):
             marker_times.append(record_time(record, path=root.path))
@@ -220,18 +322,7 @@ def find_boundary(
         raise ReportError(
             f"deployment marker {marker!r} was not found in the main-agent rollout"
         )
-    marker_time = min(marker_times)
-
-    candidates: list[datetime] = []
-    for record in iter_jsonl(root.path, warnings):
-        timestamp = record_time(record, path=root.path)
-        if timestamp > marker_time:
-            continue
-        if tuple(user_texts(record)):
-            candidates.append(timestamp)
-    if not candidates:
-        raise ReportError("no main-agent user turn precedes the deployment marker")
-    return max(candidates)
+    return min(marker_times)
 
 
 def descendants(root_id: str, index: dict[str, Session]) -> list[Session]:
@@ -540,6 +631,41 @@ def _interval_union_seconds(
     return sum((end - start).total_seconds() for start, end in merged)
 
 
+def _fork_mode(record: dict[str, Any]) -> str:
+    payload = record.get("payload")
+    arguments = payload.get("arguments") if isinstance(payload, dict) else None
+    try:
+        arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
+    except ValueError:
+        return "unknown"
+    mode = arguments.get("fork_turns") if isinstance(arguments, dict) else None
+    return mode if mode in ("all", "none") else "unknown"
+
+
+def _command_start(item: dict[str, Any], ended: datetime, observed: datetime | None) -> datetime | None:
+    if observed is not None and observed <= ended:
+        return observed
+    explicit = item.get("started_at") or item.get("startedAt")
+    if isinstance(explicit, str):
+        try:
+            started = parse_time(explicit, field="command start")
+            if started <= ended:
+                return started
+        except ReportError:
+            pass
+    duration = item.get("duration_ms", item.get("durationMs"))
+    if type(duration) is int and 0 < duration <= 86_400_000:
+        return ended - timedelta(milliseconds=duration)
+    duration = item.get("duration")
+    if isinstance(duration, dict):
+        seconds, nanos = duration.get("secs"), duration.get("nanos")
+        if (type(seconds) is int and type(nanos) is int and 0 <= seconds <= 86_400 and
+                0 <= nanos < 1_000_000_000 and (seconds or nanos) and
+                (seconds < 86_400 or nanos == 0)):
+            return ended - timedelta(seconds=seconds, microseconds=nanos // 1000)
+    return None
+
+
 def profile_deployment(
     root: Session,
     index: dict[str, Session],
@@ -556,6 +682,9 @@ def profile_deployment(
     profile_rows: dict[str, ProfileRow] = {}
     histories: dict[str, _SessionUsage] = {}
     seen: set[str | bytes] = set()
+    fork_modes: Counter[str] = Counter()
+    command_intervals: list[tuple[datetime, datetime]] = []
+    command_durations_missing = 0
     if root.parent_id is not None:
         warnings.append(
             "The root's parent is outside the report scope; unverified history remains in own totals."
@@ -571,7 +700,9 @@ def profile_deployment(
         history = _SessionUsage(session.timestamp, parent)
         histories[session.session_id] = history
         selected: list[dict[str, Any]] = []
-        for record in iter_jsonl(session.path, warnings):
+        command_starts: dict[str, datetime] = {}
+        completed_commands: set[str] = set()
+        for record in session_records(session, warnings):
             is_token = _is_token_count_record(record)
             if tokens_only and not is_token:
                 continue
@@ -597,9 +728,28 @@ def profile_deployment(
                 elif observed <= cutoff:
                     history.add(record, observed, usage, observed >= start, row, seen)
                 continue
+            payload = record.get("payload")
+            if (record.get("type") == "event_msg" and isinstance(payload, dict) and
+                    payload.get("type") in {"item_started", "item_completed"} and observed is not None):
+                item = payload.get("item")
+                if isinstance(item, dict) and item.get("type") == "CommandExecution":
+                    command_id = _optional_string(item.get("id"))
+                    if command_id and payload["type"] == "item_started":
+                        command_starts.setdefault(command_id, observed)
+                    elif (command_id and command_id not in completed_commands and
+                          max(start, session.timestamp) <= observed <= cutoff):
+                        completed_commands.add(command_id)
+                        began = _command_start(item, observed, command_starts.get(command_id))
+                        if began is None:
+                            command_durations_missing += 1
+                        else:
+                            clipped = max(start, session.timestamp, began)
+                            if clipped <= observed:
+                                command_intervals.append((clipped, observed))
             call = _tool_call(record)
             if call is not None:
                 call_id, name = call
+                fork_mode = _fork_mode(record) if name.rsplit(".", 1)[-1].split("__")[-1] == "spawn_agent" else None
                 selected.append(
                     {
                         "timestamp": raw_timestamp,
@@ -608,6 +758,7 @@ def profile_deployment(
                             "type": record["payload"].get("type"),
                             "call_id": call_id,
                             "name": name,
+                            "fork_mode": fork_mode,
                         },
                     }
                 )
@@ -701,6 +852,9 @@ def profile_deployment(
             seen_tool_ids.add(call_id)
             if in_window:
                 row.tool_call_ids.add(call_id)
+                mode = record["payload"].get("fork_mode")
+                if mode is not None:
+                    fork_modes[mode] += 1
             if _is_wait_tool(name) and timestamp is not None:
                 if in_window:
                     row.wait_call_ids.add(call_id)
@@ -787,6 +941,14 @@ def profile_deployment(
         "root_session_id": root.session_id,
         "measurement_scope": "Local rollout metadata only; this is not billed usage or quota consumption.",
         "token_semantics": "Input tokens include cached input; cached input is a subset.",
+        "efficiency": {
+            "worker_fork_requests": {mode: fork_modes[mode] for mode in ("all", "none", "unknown")},
+            "command_duration_records": len(command_intervals),
+            "command_duration_unavailable": command_durations_missing,
+            "command_sum_seconds": round(sum((end - begin).total_seconds()
+                                             for begin, end in command_intervals), 3),
+            "command_union_seconds": round(_interval_union_seconds(command_intervals), 3),
+        },
         "window": {
             "start": start.isoformat(),
             "cutoff": cutoff.isoformat(),
@@ -992,7 +1154,13 @@ def main(argv: list[str] | None = None) -> int:
         if (args.root_session_id is None) != (args.start_time is None):
             raise ReportError("--root-session-id and --start-time must be used together")
         warnings: list[str] = []
-        index = build_index(args.sessions_root.expanduser().resolve(), warnings)
+        caller_id = None if args.root_session_id else (
+            args.caller_session_id or os.environ.get("CODEX_THREAD_ID")
+        )
+        if not args.root_session_id and not caller_id:
+            raise ReportError("CODEX_THREAD_ID is unavailable; pass --caller-session-id")
+        index = build_index(args.sessions_root.expanduser().resolve(), warnings,
+                            root_id=args.root_session_id, caller_id=caller_id)
         end = (
             parse_time(args.end_time, field="end time")
             if args.end_time
@@ -1004,11 +1172,6 @@ def main(argv: list[str] | None = None) -> int:
                 raise ReportError(f"root session was not found: {args.root_session_id}")
             start = parse_time(args.start_time, field="start time")
         else:
-            caller_id = args.caller_session_id or os.environ.get("CODEX_THREAD_ID")
-            if not caller_id:
-                raise ReportError(
-                    "CODEX_THREAD_ID is unavailable; pass --caller-session-id"
-                )
             caller = index.get(caller_id)
             if caller is None:
                 raise ReportError(f"caller session was not found: {caller_id}")

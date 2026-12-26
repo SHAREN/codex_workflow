@@ -47,6 +47,24 @@ their source; do not paste entire guides. Pass user corrections immediately and
 verify only affected rules after a source change or context loss. Preserve
 explicit intake and fresh checks.
 
+Include the acceptance evidence and remaining gate in the initial capsule.
+Forward relevant terminal evidence with the next dependent brief in the same
+coordination pass. Request a separate decision only for a material gap or
+changed authority.
+
+Delegate a continuing issue as one bounded package when its goal and authority
+are clear. Include diagnosis, the fix, relevant tests and ordinary repair.
+Keep independent acceptance with the Tester. Request a decision when the work
+needs new authority, changes scope or ownership, or encounters a material risk.
+
+For repeatable checks, share the exact `check_evidence.py ensure` argv and
+check ID with the Executor, Tester and finish gate. Put the same argv in the
+finish test plan to reuse an unchanged passing check. Declare complete inputs
+and actual versions only when verified. Run affected checks after changes and
+use `--fresh-required` only when the gate requires it. Bind cleanup with
+`--cleanup-for TEST` and require both checks with `gate` and
+`--require-cleanup CLEANUP=TEST`. Preserve nonzero results and diagnostic links.
+
 1. State the current goal, user corrections, applicable constraints, and what
    the worker owns and must leave untouched.
    Before relevant dispatch, use the installed `runtime/task_status.py --project
@@ -74,11 +92,27 @@ preserves worker independence. Deployment closure follows `archivist.md`.
 
 ## Dispatch and Release
 
+For the same defect, retain the compatible owner, exact turns, attempt ledger
+and check evidence. An active owner continues without a new dispatch. Reconcile
+terminal work before a follow-up. If the role or actual model no longer matches,
+release ownership before reassignment and carry the ledger forward.
+
+For a new task, compare the relevant prior context with a complete fresh brief.
+Keep an idle compatible worker when its context supplies a gap the brief cannot
+cover. When both are suitable, prefer the lower comparable estimated uncached
+input, and use a fresh brief when prior context is stale. Independent angles
+and verification still require independent contexts. Resolve missing evidence
+before dispatch. Batch ready independent selections where the host supports it,
+while checking each selection and retaining individual authority and capacity
+gates.
+
 1. Keep a compact working queue of Task IDs, role, ownership, dependencies,
    worker identity, and state. Use retained context, not a new durable ledger.
 2. Dispatch ready, independent tasks together up to available capacity. Wait
    for their reports using lifecycle events or an appropriate wait. Save each
    compact report and its evidence references before releasing the worker.
+   If completion races with the wait or its set is uncertain, use the worker
+   readiness check below before waiting.
 3. Reuse an idle worker only for compatible work in the same role. Send a full
    capsule with a new Task ID for a new package; a continuation keeps its Task
    ID and receives only the delta. Independent Explorer or Investigator angles
@@ -201,6 +235,52 @@ interactive session attached and send needed input through it. `wait_agent` is
 for workers, not shell processes. Use the matching wait for each handle:
 `write_stdin` for a unified-exec session ID, `functions.wait` for a still-running
 `functions.exec` cell ID, and `wait_agent` for a worker ID.
+
+## Worker readiness
+
+When completion races with a wait or its set is uncertain, make one read-only
+observation of the relevant outstanding worker turns. Match each worker and turn
+exactly. Collect terminal reports first, including aborted turns, and confirm
+native ownership and release separately. Missing, mismatched, or uncertain
+observations require native state reconciliation before waiting. Only wait on
+confirmed active turns. A turn may still finish after the check, so use the
+native wait result to confirm what happened. An empty set needs no wait.
+
+The example uses synthetic inputs to illustrate the decision. `complete` and
+`certain` must be true for a confirmed observation. The fields do not represent
+a platform API.
+
+```js
+function planWait(outstanding, snapshot) {
+  if (!Array.isArray(outstanding)) return "reconcile";
+  if (outstanding.length === 0) return "no_wait";
+  if (snapshot?.complete !== true || !Array.isArray(snapshot.workers)) return "reconcile";
+  const seen = new Set();
+  let terminal = false;
+  for (const pair of outstanding) {
+    const {worker, turn} = pair ?? {};
+    if (typeof worker !== "string" || !worker || typeof turn !== "string" || !turn) return "reconcile";
+    const key = JSON.stringify([worker, turn]);
+    if (seen.has(key)) return "reconcile";
+    seen.add(key);
+    const matches = snapshot.workers.filter(w => w?.worker === worker && w?.turn === turn);
+    if (matches.length !== 1 || matches[0].certain !== true) return "reconcile";
+    const {status} = matches[0];
+    if (status === "completed" || status === "aborted") terminal = true;
+    else if (status !== "active") return "reconcile";
+  }
+  if (snapshot.workers.length !== seen.size) return "reconcile";
+  return terminal ? "collect" : "wait_active";
+}
+```
+
+Carry progress and the last reviewed checkpoint across follow-ups of the same
+Task ID and defect. Keep independent tasks separate. Assess progress against
+the remaining acceptance criteria and record distinct failed approaches before
+declaring a reasoning stall. Response counts alone do not establish a stall.
+Reconcile an unresolved handoff and confirm ownership release before assigning
+the remaining work. For commands, use the bounded process wait above and
+readiness signals for external work, without repeated short sleeps.
 
 ## External merge and release waits
 

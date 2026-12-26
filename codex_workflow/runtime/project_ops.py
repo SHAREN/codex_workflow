@@ -176,6 +176,12 @@ def _plan_gitignore_remove(project: ProjectPaths) -> Mutation | None:
 
 def _plan_source_cleanup(project: ProjectPaths) -> tuple[list[Mutation], list[Path]]:
     source = project.source_dir
+    # A differently cased source directory can resolve to the staging path.
+    # Remove only the directory entry with the exact staging spelling.
+    if not source.parent.is_dir() or not any(
+        entry.name == source.name for entry in source.parent.iterdir()
+    ):
+        return [], []
     if source.is_symlink():
         raise ValidationError(
             f"refusing to remove symlinked package staging directory: {source}"

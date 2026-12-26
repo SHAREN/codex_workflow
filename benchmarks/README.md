@@ -1,5 +1,8 @@
 # More benchmark coverage
 
+See the [workflow efficiency study](workflow-efficiency.md) for aggregate
+observations and the limits of the synthetic reference experiments.
+
 The existing [light benchmark](../light_benchmark/README.md) is a useful first
 test of `codex_workflow`. Adding more benchmarks would give a clearer picture of
 how well the workflow performs in different situations.

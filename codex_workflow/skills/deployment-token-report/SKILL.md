@@ -55,5 +55,10 @@ response and the main agent's later final response.
 The same invocation writes a local aggregate JSON profile with token, tool,
 wait, compaction, and replay metadata. Inspect its warnings and pass the
 profile path and any limitations to the main agent with the unchanged table.
+The deployment window begins at the exact assistant marker. The profile joins
+split journals only when their identity and abort/resume sequence agree.
+Worker fork counts describe requests by mode. Command duration sums can
+overlap, while the union counts overlapping time once. Missing duration
+evidence remains unavailable. Only events in the report window are counted.
 All totals are local journal metadata, not billing or quota consumption. `--profile` remains
 available for a standalone diagnostic profile.

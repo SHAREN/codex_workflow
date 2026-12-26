@@ -111,6 +111,14 @@ and provide only the short summary and record/log links to the next agent.
 Records support review and handoff; they do not replace independent acceptance
 or mandatory fresh checks.
 
+For repeatable checks, share the exact `ensure` argv and check ID with the
+Executor, Tester and finish gate. Put the same argv in the finish test plan so
+an unchanged passing check can be reused. Declare complete inputs and actual
+versions only when verified. Run affected checks after changes and reserve
+`--fresh-required` for mandatory fresh checks. Bind cleanup with
+`--cleanup-for TEST` and require both checks with `gate` and
+`--require-cleanup CLEANUP=TEST`. Preserve nonzero results and diagnostic links.
+
 ## Separate tests from cleanup
 
 Record tests before cleaning temporary outputs. Keep the evidence directory and
