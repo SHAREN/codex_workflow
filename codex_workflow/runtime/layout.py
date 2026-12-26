@@ -135,6 +135,7 @@ class PackageLayout:
                 "runtime/lifecycle.py",
                 "runtime/markers.py",
                 "runtime/merge_tasks.py",
+                "runtime/ready_work.py",
                 "runtime/task_status.py",
                 "runtime/platform_settings.py",
                 "runtime/plan.py",

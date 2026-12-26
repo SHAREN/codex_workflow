@@ -62,7 +62,8 @@ from runtime.platform_settings import (
     remove_workflow_owned_settings,
 )
 from runtime.backup import append_backup_mutations
-from runtime.errors import TransactionError, ValidationError
+from runtime.errors import TransactionError, ValidationError, WorkflowError
+from runtime.ready_work import select_ready
 from runtime.lifecycle import (
     PackageLayout,
     ProjectPaths,
@@ -85,6 +86,159 @@ from runtime.release import (
     summarize_release_notes,
 )
 from runtime.transaction import Mutation, apply
+
+
+class ReadyWorkTests(unittest.TestCase):
+    def plan(self) -> dict:
+        return {
+            "milestones": [{"id": "design", "producer": "E", "version": "v1"}],
+            "signals": [{"id": "design", "producer": "E", "version": "v1",
+                         "state": "ready", "evidence": "ref"}],
+            "tasks": [{"id": "T", "requires": ["design"], "eligible": True, "resources": ["src"]}],
+            "capacity": {"budget": 6, "charged": 1, "occupied": []},
+            "claims": [],
+        }
+
+    def invoke(self, plan: dict, *, file_input: bool = False) -> subprocess.CompletedProcess:
+        command = [sys.executable, "-B", str(PACKAGE / "runtime" / "workflow.py"),
+                   "ready-work", "--plan", "--json"]
+        if file_input:
+            with tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "plan.json"
+                content = json.dumps(plan).encode("utf-8")
+                path.write_bytes(content)
+                result = subprocess.run(command[:-1] + [str(path), "--json"],
+                                        capture_output=True, text=True)
+                self.assertEqual(path.read_bytes(), content)
+                return result
+        return subprocess.run(command[:-1] + ["-", "--json"], input=json.dumps(plan),
+                              capture_output=True, text=True)
+
+    def test_cli_file_and_stdin_are_read_only(self) -> None:
+        plan = self.plan()
+        expected = select_ready(plan)
+        self.assertEqual(expected["ready"], [{"task": "T", "inputs": {"design": "v1"}}])
+        self.assertEqual(expected["remaining_slots"], 4)
+        for file_input in (False, True):
+            with self.subTest(file_input=file_input):
+                result = self.invoke(plan, file_input=file_input)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout), expected)
+
+    def test_cli_rejects_malformed_plan(self) -> None:
+        result = self.invoke({})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(json.loads(result.stdout)["applied"])
+        result = subprocess.run(
+            [sys.executable, "-B", str(PACKAGE / "runtime" / "workflow.py"),
+             "ready-work", "--plan", "-", "--json"],
+            input='{"x":1,"x":2}', capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(json.loads(result.stdout)["applied"])
+
+    def test_all_of_fanout_and_early_handoff(self) -> None:
+        plan = self.plan()
+        plan["milestones"].append({"id": "review", "producer": "R", "version": "v2"})
+        plan["tasks"] = [
+            {"id": "both", "requires": ["design", "review"], "eligible": True, "resources": []},
+            {"id": "first", "requires": ["design"], "eligible": True, "resources": []},
+            {"id": "second", "requires": ["design"], "eligible": True, "resources": []},
+        ]
+        before = select_ready(plan)
+        self.assertEqual([item["task"] for item in before["ready"]], ["first", "second"])
+        self.assertEqual(before["deferred"][0]["reason"], "dependency")
+        plan["signals"].append({"id": "review", "producer": "R", "version": "v2",
+                                "state": "ready", "evidence": "review-ref"})
+        after = select_ready(plan)
+        self.assertEqual([item["task"] for item in after["ready"]], ["both", "first", "second"])
+        self.assertEqual(after["ready"][0]["inputs"], {"design": "v1", "review": "v2"})
+        self.assertEqual(select_ready(plan), after)
+
+    def test_signal_identity_and_withdrawal(self) -> None:
+        plan = self.plan()
+        signal = plan["signals"][0]
+        for field, value in (("version", "old"), ("producer", "other")):
+            with self.subTest(field=field):
+                plan["signals"] = [dict(signal, **{field: value})]
+                self.assertEqual(select_ready(plan)["ready"], [])
+        for state in ("blocked", "withdrawn"):
+            with self.subTest(state=state):
+                plan["signals"] = [signal, dict(signal, state=state), signal]
+                self.assertEqual(select_ready(plan)["ready"], [])
+        plan["signals"] = [signal, signal]
+        self.assertEqual(len(select_ready(plan)["ready"]), 1)
+        plan["signals"] = [dict(signal)]
+        del plan["signals"][0]["evidence"]
+        with self.assertRaises(WorkflowError):
+            select_ready(plan)
+
+    def test_claims_prevent_duplicate_delivery_and_replay(self) -> None:
+        plan = self.plan()
+        claim = {"task": "T", "inputs": {"design": "v1"}, "state": "completed"}
+        plan["claims"] = [claim, claim]
+        self.assertEqual(select_ready(plan)["ready"], [])
+        plan["milestones"][0]["version"] = "v2"
+        plan["signals"][0]["version"] = "v2"
+        self.assertEqual(select_ready(plan)["ready"][0]["inputs"], {"design": "v2"})
+        for state in ("claimed", "uncertain"):
+            with self.subTest(state=state):
+                plan["claims"] = [dict(claim, state=state)]
+                self.assertEqual(select_ready(plan)["deferred"][0]["reason"], state)
+                self.assertEqual(select_ready(plan)["ready"], [])
+
+    def test_claim_resources_reserve_before_queue_order_and_capacity_floor(self) -> None:
+        plan = self.plan()
+        plan["tasks"].append({"id": "owner", "requires": [], "eligible": True, "resources": ["src"]})
+        plan["tasks"].append({"id": "other", "requires": [], "eligible": True, "resources": ["other"]})
+        plan["capacity"] = {"budget": 3, "charged": 0, "occupied": []}
+        plan["claims"] = [{"task": "owner", "inputs": {}, "state": "uncertain"}]
+        result = select_ready(plan)
+        self.assertEqual([item["task"] for item in result["ready"]], ["other"])
+        self.assertEqual([item["reason"] for item in result["deferred"]], ["resource", "uncertain"])
+        self.assertEqual(result["remaining_slots"], 1)
+        plan["capacity"]["charged"] = 1
+        self.assertEqual(select_ready(plan), result)
+        plan["claims"][0]["state"] = "completed"
+        plan["capacity"]["charged"] = 0
+        released = select_ready(plan)
+        self.assertEqual([item["task"] for item in released["ready"]], ["T", "other"])
+        self.assertEqual(released["remaining_slots"], 1)
+
+    def test_approval_resources_and_width_at_each_budget(self) -> None:
+        for budget in (3, 6, 10):
+            with self.subTest(budget=budget):
+                plan = self.plan()
+                plan["tasks"] = [
+                    {"id": str(i), "requires": ["design"], "eligible": True, "resources": [str(i)]}
+                    for i in range(10)
+                ]
+                plan["tasks"].insert(0, {"id": "approval", "requires": [], "eligible": False, "resources": []})
+                plan["capacity"] = {"budget": budget, "charged": 0, "occupied": []}
+                result = select_ready(plan)
+                self.assertEqual([item["task"] for item in result["ready"]], list(map(str, range(budget))))
+                self.assertEqual(result["remaining_slots"], 0)
+                self.assertEqual(result["deferred"][0]["reason"], "ineligible")
+                plan["capacity"] = {"budget": budget, "charged": budget, "occupied": ["0"]}
+                self.assertEqual(select_ready(plan)["ready"], [])
+                plan["capacity"] = {"budget": budget, "charged": budget - 1, "occupied": ["0"]}
+                result = select_ready(plan)
+                self.assertEqual([item["task"] for item in result["ready"]], ["1"])
+                self.assertEqual(result["deferred"][1]["reason"], "resource")
+
+    def test_package_requires_ready_work_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "codex_workflow"
+            shutil.copytree(PACKAGE, root)
+            (root / "runtime" / "ready_work.py").unlink()
+            with self.assertRaisesRegex(ValidationError, "package runtime files missing"):
+                PackageLayout.resolve(root)
+        names = ["codex_workflow"]
+        names.extend(f"codex_workflow/{path.relative_to(PACKAGE).as_posix()}"
+                     for path in PACKAGE.rglob("*")
+                     if path.relative_to(PACKAGE).as_posix() != "runtime/ready_work.py")
+        with self.assertRaisesRegex(PackageReleaseError, "archive is missing"):
+            _verify_member_names(names)
 
 
 class MarkerTests(unittest.TestCase):
