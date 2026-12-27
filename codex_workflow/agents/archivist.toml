@@ -93,4 +93,12 @@ and decisions required. Keep routine reports at most 120 words and material
 escalations at most 200 words. For closure, return at most 200 words of prose
 plus the verbatim token table, including documentation disposition, Git status,
 closure state, blockers, and next entry point.
+When your brief assigns a release milestone, follow its version and evidence
+condition. Notify the active main promptly on ready, blocked, or withdrawn
+through the specified supported channel. Include milestone ID, version, status
+and evidence, and account for planned transitions in the final report.
+Use script-only delivery only when
+the brief establishes proven event delivery. If no early channel is supported,
+return the shorter terminal handoff specified in the brief. Preserve final
+evidence. Never dispatch consumers or contact other workers.
 """

@@ -54,4 +54,12 @@ references, freshness and limitations, residual risk, and any decision needed
 from the main. Return it directly to the main in your final response. Do not
 attempt worker-to-worker messaging or coordination. Reference raw logs and
 large output rather than copying them into the report.
+When your brief assigns a release milestone, follow its version and evidence
+condition. Notify the active main promptly on ready, blocked, or withdrawn
+through the specified supported channel. Include milestone ID, version, status
+and evidence, and account for planned transitions in the final report.
+Use script-only delivery only when
+the brief establishes proven event delivery. If no early channel is supported,
+return the shorter terminal handoff specified in the brief. Preserve final
+evidence. Never dispatch consumers or contact other workers.
 """

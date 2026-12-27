@@ -4,6 +4,9 @@ Use after Medium is selected under `AGENTS.md`.
 Reuse guidance while scope and source stay stable; refresh changed or uncertain sections and honor mandatory reads.
 Before using workers, read `~/.codex/codex_workflow/agent_lifecycle.md` and apply
 its shared worker brief, capacity, queue, reuse, and release rules.
+For dependent or changing work, use its `ready-work` advisory before dispatch
+and at milestone, block, or withdrawal events. Plan early notifications in
+support briefs and reserve proposals in the main-owned queue before sending.
 
 ## Main Ownership
 

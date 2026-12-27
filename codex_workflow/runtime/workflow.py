@@ -108,6 +108,9 @@ def parse_args() -> argparse.Namespace:
     register_parser(commands)
     from runtime.task_status import register_parser as register_task_status_parser
     register_task_status_parser(commands)
+    ready = commands.add_parser("ready-work", help="advise on ready queued work without dispatching")
+    ready.add_argument("--plan", required=True, help="UTF-8 JSON plan file, or - for stdin")
+    ready.add_argument("--json", action="store_true", help="emit compact JSON")
     return parser.parse_args()
 
 
@@ -227,6 +230,10 @@ def main() -> int:
         if args.command == "task-status":
             from runtime.task_status import run
             return run(args)
+        if args.command == "ready-work":
+            from runtime.ready_work import read_plan, select_ready
+            _emit(select_ready(read_plan(args.plan)), compact=args.json)
+            return 0
         runtime, project = _paths(args)
         if args.command == "version":
             version_path = _version_path(runtime.runtime)
