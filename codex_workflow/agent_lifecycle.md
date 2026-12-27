@@ -66,19 +66,18 @@ explicit intake and fresh checks.
    it cannot obtain required information within scope. Request a concise
    report with Task ID, outcome, evidence references, check results, and gaps.
 
-For a task that can release dependent work before it finishes, include the
-milestone ID, producer, expected version, release condition and evidence,
-eligible consumer, forbidden steps before release, and notification channel
-in the brief. Specify worker, script, both, or terminal handoff as the fallback.
-Only use a script as the notifier when its event delivery to the active main
-is already proven. Otherwise the worker must notify the active main through a
-supported channel when the milestone becomes ready, blocked, or withdrawn.
-Require the early message to include milestone ID, version, status and evidence.
-The final report must account for planned transitions so missing signals can
-be reconciled.
-If no early channel is supported, split critical work at a shorter terminal
-handoff. Preserve the final report and evidence in every case. Workers never
-dispatch consumers or coordinate directly with other workers.
+For a task that can release dependent work before it finishes, preplan the
+consumer and include the milestone ID, producer, stable version, release
+condition, evidence location, forbidden steps before release, and notification
+channel in the brief. Distinguish preparation that may start on a stable
+artifact from final acceptance that still requires independent checks.
+Require immediate notification to the active main when the milestone becomes
+ready, blocked, or withdrawn, with ID, version, status and evidence. Use a
+script only when delivery to the active main is already proven. Otherwise
+require the worker to notify through a supported channel. If neither early
+channel is supported, split critical work at a shorter terminal handoff. The
+final report accounts for planned transitions and preserves evidence. Workers
+never dispatch consumers or coordinate directly with other workers.
 
 For Archivist assignments, the context rules in `archivist.md` and the
 installation guide take precedence. Otherwise default to `fork_turns="none"`.
@@ -100,6 +99,9 @@ Record an uncertain send as uncertain until its outcome and ownership are known.
 Retain completed claims to suppress repeats for the same inputs. Reissue a
 blocked or withdrawn milestone with a new version. Late signals for an old
 version cannot reopen it. Reconcile already dispatched work before replacing it.
+An ordinary `progress` signal carries status only. It cannot release a task or
+revoke valid readiness. Only `ready` with evidence releases a matching
+milestone, and matching `blocked` or `withdrawn` signals prevent release.
 
 The main supplies the verified worker budget, charged slots and occupied
 exclusive resources. Count a producer until its slot is truly released, and
@@ -135,6 +137,21 @@ has not yet released its resources and reservations or workers outside the
 plan. The advisory counts distinct active or uncertain claims as a minimum
 charge and reserves resources of those tasks when present in the plan.
 Do not treat proposals as actual dispatches.
+
+`capacity` means the task is otherwise eligible, its dependencies are ready,
+it has no existing blocking claim, and its exclusive resources are free.
+Keep `dependency`, `ineligible`, `claimed`, `uncertain`, `completed`, and
+`resource` distinct from capacity-only waits. In the existing working queue,
+record the confirmed milestone/version and evidence, then the actual start or
+the deferred reason. On release, record the elapsed time spent waiting solely
+for capacity, excluding intervals with another blocker. Keep records compact
+and limited to these facts and identifiers.
+
+While waiting, pre-stage independent read-only inputs that are already
+authorized, and batch permitted checks where useful. Preserve required fresh
+and safety gates at their specified points. Use completion and milestone events
+to resume the queue; avoid repeated status-only polling. Do not start a consumer
+before its release condition or bypass independent final acceptance.
 
 After a milestone, block, or withdrawal notification, validate its evidence,
 update the queue and re-evaluate once. Check the queue before waiting and at

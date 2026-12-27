@@ -91,11 +91,12 @@ def select_ready(plan: object) -> dict:
         key, producer, version, state = (
             _text(entry[field]) for field in ("id", "producer", "version", "state")
         )
-        if state not in ("ready", "blocked", "withdrawn"):
+        if state not in ("ready", "blocked", "withdrawn", "progress"):
             raise WorkflowError("invalid signal state")
         if state == "ready" or "evidence" in entry:
             _text(entry.get("evidence"))
-        if milestones.get(key) == (producer, version):
+        # Progress is informational and cannot release or revoke a milestone.
+        if state != "progress" and milestones.get(key) == (producer, version):
             signals.setdefault(key, set()).add(state)
 
     capacity = _object(plan["capacity"], ("budget", "charged", "occupied"))

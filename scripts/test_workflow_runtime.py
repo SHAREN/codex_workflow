@@ -173,6 +173,41 @@ class ReadyWorkTests(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             select_ready(plan)
 
+    def test_progress_neither_releases_nor_revokes_readiness(self) -> None:
+        plan = self.plan()
+        ready = plan["signals"][0]
+        progress = dict(ready, state="progress")
+        plan["signals"] = [progress]
+        self.assertEqual(select_ready(plan)["deferred"][0]["dependencies"],
+                         [{"id": "design", "state": "missing"}])
+        plan["signals"] = [ready, progress]
+        self.assertEqual(select_ready(plan)["ready"],
+                         [{"task": "T", "inputs": {"design": "v1"}}])
+        for state in ("blocked", "withdrawn"):
+            with self.subTest(state=state):
+                plan["signals"] = [ready, dict(ready, state=state), progress]
+                self.assertEqual(select_ready(plan)["deferred"][0]["dependencies"],
+                                 [{"id": "design", "state": state}])
+        plan["milestones"][0]["version"] = "v2"
+        plan["signals"] = [dict(ready, version="v2"), dict(ready, state="withdrawn"), progress]
+        self.assertEqual(select_ready(plan)["ready"][0]["inputs"], {"design": "v2"})
+
+    def test_capacity_reason_means_capacity_alone_blocks(self) -> None:
+        plan = self.plan()
+        plan["capacity"] = {"budget": 1, "charged": 1, "occupied": ["busy"]}
+        plan["tasks"] = [
+            {"id": "capacity", "requires": ["design"], "eligible": True, "resources": []},
+            {"id": "dependency", "requires": ["design"], "eligible": True, "resources": []},
+            {"id": "approval", "requires": [], "eligible": False, "resources": []},
+            {"id": "owned", "requires": [], "eligible": True, "resources": []},
+            {"id": "resource", "requires": [], "eligible": True, "resources": ["busy"]},
+        ]
+        plan["milestones"].append({"id": "other", "producer": "E", "version": "v1"})
+        plan["tasks"][1]["requires"] = ["other"]
+        plan["claims"] = [{"task": "owned", "inputs": {}, "state": "claimed"}]
+        self.assertEqual([item["reason"] for item in select_ready(plan)["deferred"]],
+                         ["capacity", "dependency", "ineligible", "claimed", "resource"])
+
     def test_claims_prevent_duplicate_delivery_and_replay(self) -> None:
         plan = self.plan()
         claim = {"task": "T", "inputs": {"design": "v1"}, "state": "completed"}
