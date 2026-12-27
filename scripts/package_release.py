@@ -309,6 +309,7 @@ def _verify_member_names(names: Iterable[str]) -> list[str]:
         f"{PACKAGE_DIR_NAME}/runtime/plan.py",
         f"{PACKAGE_DIR_NAME}/runtime/project_ops.py",
         f"{PACKAGE_DIR_NAME}/runtime/release.py",
+        f"{PACKAGE_DIR_NAME}/runtime/ready_work.py",
         f"{PACKAGE_DIR_NAME}/runtime/runtime_ops.py",
         f"{PACKAGE_DIR_NAME}/runtime/transaction.py",
         f"{PACKAGE_DIR_NAME}/runtime/task_status.py",

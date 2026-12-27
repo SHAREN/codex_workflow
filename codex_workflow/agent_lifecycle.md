@@ -3,8 +3,8 @@
 Use as the main agent before creating or resuming workers in Medium, Heavy,
 installation, or deployment closure. Apply the current session's tool schema
 and capacity; worker role definitions do not require resident workers.
-Current Codex CLI and app sessions have a platform limit of four concurrent
-agents including the main (2026-10-21), leaving at most three worker turns.
+Capacity depends on the current host and session. For example, four total slots
+allow three workers when the main occupies one.
 
 ## Capacity
 
@@ -66,6 +66,19 @@ explicit intake and fresh checks.
    it cannot obtain required information within scope. Request a concise
    report with Task ID, outcome, evidence references, check results, and gaps.
 
+For a task that can release dependent work before it finishes, preplan the
+consumer and include the milestone ID, producer, stable version, release
+condition, evidence location, forbidden steps before release, and notification
+channel in the brief. Distinguish preparation that may start on a stable
+artifact from final acceptance that still requires independent checks.
+Require immediate notification to the active main when the milestone becomes
+ready, blocked, or withdrawn, with ID, version, status and evidence. Use a
+script only when delivery to the active main is already proven. Otherwise
+require the worker to notify through a supported channel. If neither early
+channel is supported, split critical work at a shorter terminal handoff. The
+final report accounts for planned transitions and preserves evidence. Workers
+never dispatch consumers or coordinate directly with other workers.
+
 For Archivist assignments, the context rules in `archivist.md` and the
 installation guide take precedence. Otherwise default to `fork_turns="none"`.
 Use `fork_turns="all"` only with an explicit reason identifying essential
@@ -73,6 +86,84 @@ context the brief and references cannot convey, and only when sharing it
 preserves worker independence. Deployment closure follows `archivist.md`.
 
 ## Dispatch and Release
+
+When dependencies, milestones, or capacity can change during work, the main
+must evaluate the existing queue with `workflow.py ready-work --plan FILE`
+after a relevant event and before dispatch. Use `--plan -` for UTF-8 JSON on
+stdin. This read-only advice never launches work. The main owns permission,
+reservation, dispatch, and reconciliation. Use the existing queue for claims.
+Run the installed `~/.codex/codex_workflow/runtime/workflow.py` with Python
+and the arguments `ready-work --plan FILE`.
+Reserve each returned task and full input-version map before sending it.
+Record an uncertain send as uncertain until its outcome and ownership are known.
+Retain completed claims to suppress repeats for the same inputs. Reissue a
+blocked or withdrawn milestone with a new version. Late signals for an old
+version cannot reopen it. Reconcile already dispatched work before replacing it.
+An ordinary `progress` signal carries status only. It cannot release a task or
+revoke valid readiness. Only `ready` with evidence releases a matching
+milestone, and matching `blocked` or `withdrawn` signals prevent release.
+
+The main supplies the verified worker budget, charged slots and occupied
+exclusive resources. Count a producer until its slot is truly released, and
+include retained threads or descendants when the host charges them. Use the
+lowest applicable verified limit. If capacity is unknown, start with at most
+three workers and reduce on rejection. Never launch probes to discover capacity.
+If the host verifies six or ten worker slots, use that budget without an
+arbitrary three-worker cap. Zero available slots means no dispatch.
+
+For example, the following plan has one eligible consumer and one occupied
+producer slot.
+
+```json
+{"milestones":[{"id":"design","producer":"E","version":"v1"}],
+ "signals":[{"id":"design","producer":"E","version":"v1","state":"ready","evidence":"ref"}],
+ "tasks":[{"id":"T","requires":["design"],"eligible":true,"resources":["src"]}],
+ "capacity":{"budget":6,"charged":1,"occupied":[]},"claims":[]}
+```
+
+This returns `{"ready":[{"task":"T","inputs":{"design":"v1"}}],
+"deferred":[],"remaining_slots":4}`.
+
+Tasks are in priority order and all listed requirements must match the planned
+producer and version with ready evidence. Matching blocked or withdrawn signals
+override ready signals for that version. Stale and unknown signals are ignored.
+The output contains `ready` proposed task/input claims, `deferred` tasks with
+reasons, and `remaining_slots` after the proposals. Claims have `task`, `inputs`
+and `state` of `claimed`, `uncertain`, or `completed`. Active and uncertain
+claims block the same task across versions. Completed claims block matching
+input maps. Proposed tasks cannot share an exclusive resource. Supply `charged`
+and `occupied` from current host and ownership evidence, including work that
+has not yet released its resources and reservations or workers outside the
+plan. The advisory counts distinct active or uncertain claims as a minimum
+charge and reserves resources of those tasks when present in the plan.
+Do not treat proposals as actual dispatches.
+
+`capacity` means the task is otherwise eligible, its dependencies are ready,
+it has no existing blocking claim, and its exclusive resources are free.
+Keep `dependency`, `ineligible`, `claimed`, `uncertain`, `completed`, and
+`resource` distinct from capacity-only waits. In the existing working queue,
+record the confirmed milestone/version and evidence, then the actual start or
+the deferred reason. On release, record the elapsed time spent waiting solely
+for capacity, excluding intervals with another blocker. Keep records compact
+and limited to these facts and identifiers.
+
+While waiting, pre-stage independent read-only inputs that are already
+authorized, and batch permitted checks where useful. Preserve required fresh
+and safety gates at their specified points. Use completion and milestone events
+to resume the queue; avoid repeated status-only polling. Do not start a consumer
+before its release condition or bypass independent final acceptance.
+
+After a milestone, block, or withdrawal notification, validate its evidence,
+update the queue and re-evaluate once. Check the queue before waiting and at
+release or final handoff. Prioritize work that determines the overall finish
+time, and launch newly eligible consumers without waiting for an active
+producer or its group to finish. Limit invalidation to affected downstream
+work. Keep working on independent tasks while waiting for real events. Plain
+handoffs without dependencies or changing capacity need no CLI call. Do not
+poll, send status-only requests, or wait for unstarted tasks.
+If an event is delivered twice, the existing claim prevents another send.
+If ownership or delivery is uncertain, reconcile before retrying. Independent
+verification and all existing approval gates still apply.
 
 1. Keep a compact working queue of Task IDs, role, ownership, dependencies,
    worker identity, and state. Use retained context, not a new durable ledger.
