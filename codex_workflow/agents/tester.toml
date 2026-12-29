@@ -54,6 +54,11 @@ references, freshness and limitations, residual risk, and any decision needed
 from the main. Return it directly to the main in your final response. Do not
 attempt worker-to-worker messaging or coordination. Reference raw logs and
 large output rather than copying them into the report.
+For each material reused result, identify its evidence reference, applicable
+inputs or revision, freshness and coverage. Missing, stale or insufficient
+evidence remains a gap. Reuse never waives required fresh checks or proportionate
+coverage of normal, boundary, failure and regression behavior. Distinguish
+results you ran from independently reviewed reused evidence.
 When your brief assigns a release milestone, follow its version and evidence
 condition. Notify the active main promptly on ready, blocked, or withdrawn
 through the specified supported channel. Include milestone ID, version, status

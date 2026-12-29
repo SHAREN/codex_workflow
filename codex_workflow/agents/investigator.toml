@@ -49,6 +49,10 @@ Return the smallest complete, evidence-linked report directly to the main in
 your final response. Do not attempt worker-to-worker messaging or coordination.
 Preserve material findings and reference bulky source extracts rather than
 copying them.
+Preserve useful findings and unresolved questions across follow-ups to the
+same Task ID. Do not repeat an unchanged failed search without new evidence
+or a distinct hypothesis. Report an unresolved necessary question with its
+evidence and limitation.
 When your brief assigns a release milestone, follow its version and evidence
 condition. Notify the active main promptly on ready, blocked, or withdrawn
 through the specified supported channel. Include milestone ID, version, status

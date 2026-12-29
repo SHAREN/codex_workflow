@@ -85,6 +85,19 @@ Use `fork_turns="all"` only with an explicit reason identifying essential
 context the brief and references cannot convey, and only when sharing it
 preserves worker independence. Deployment closure follows `archivist.md`.
 
+Include acceptance evidence and the remaining gate in the initial capsule.
+Forward relevant terminal evidence with the next dependent brief. Delegate a
+continuing issue as one bounded package covering diagnosis, repair and relevant
+checks, with independent acceptance owned by the Tester.
+
+For repeatable checks, share the exact `check_evidence.py ensure` argv and
+check ID with the Executor, Tester and finish gate. Put the same argv in the
+finish test plan to reuse an unchanged passing check. Declare complete inputs
+and actual versions only when verified. Run affected checks after changes and
+use `--fresh-required` only when the gate requires it. Bind cleanup with
+`--cleanup-for TEST` and require both checks with `gate` and
+`--require-cleanup CLEANUP=TEST`. Preserve nonzero results and diagnostic links.
+
 ## Dispatch and Release
 
 When dependencies, milestones, or capacity can change during work, the main
@@ -280,6 +293,52 @@ interactive session attached and send needed input through it. `wait_agent` is
 for workers, not shell processes. Use the matching wait for each handle:
 `write_stdin` for a unified-exec session ID, `functions.wait` for a still-running
 `functions.exec` cell ID, and `wait_agent` for a worker ID.
+
+## Worker readiness
+
+When completion races with a wait or its set is uncertain, make one read-only
+observation of the relevant outstanding worker turns. Match each worker and turn
+exactly. Collect terminal reports first, including aborted turns, and confirm
+native ownership and release separately. Missing, mismatched, or uncertain
+observations require native state reconciliation before waiting. Only wait on
+confirmed active turns. A turn may still finish after the check, so use the
+native wait result to confirm what happened. An empty set needs no wait.
+
+The example uses synthetic inputs to illustrate the decision. `complete` and
+`certain` must be true for a confirmed observation. The fields do not represent
+a platform API.
+
+```js
+function planWait(outstanding, snapshot) {
+  if (!Array.isArray(outstanding)) return "reconcile";
+  if (outstanding.length === 0) return "no_wait";
+  if (snapshot?.complete !== true || !Array.isArray(snapshot.workers)) return "reconcile";
+  const seen = new Set();
+  let terminal = false;
+  for (const pair of outstanding) {
+    const {worker, turn} = pair ?? {};
+    if (typeof worker !== "string" || !worker || typeof turn !== "string" || !turn) return "reconcile";
+    const key = JSON.stringify([worker, turn]);
+    if (seen.has(key)) return "reconcile";
+    seen.add(key);
+    const matches = snapshot.workers.filter(w => w?.worker === worker && w?.turn === turn);
+    if (matches.length !== 1 || matches[0].certain !== true) return "reconcile";
+    const {status} = matches[0];
+    if (status === "completed" || status === "aborted") terminal = true;
+    else if (status !== "active") return "reconcile";
+  }
+  if (snapshot.workers.length !== seen.size) return "reconcile";
+  return terminal ? "collect" : "wait_active";
+}
+```
+
+Carry progress and the last reviewed checkpoint across follow-ups of the same
+Task ID and defect. Keep independent tasks separate. Assess progress against
+the remaining acceptance criteria and record distinct failed approaches before
+declaring a reasoning stall. Response counts alone do not establish a stall.
+Reconcile an unresolved handoff and confirm ownership release before assigning
+the remaining work. For commands, use the bounded process wait above and
+readiness signals for external work, without repeated short sleeps.
 
 ## External merge and release waits
 

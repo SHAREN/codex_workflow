@@ -43,6 +43,10 @@ references or artifacts that matter, residual risk, and any decision required
 from the main. Return it directly to the main in your final response. Do not
 attempt worker-to-worker messaging or coordination. Reference raw logs and
 large diffs rather than copying them into the report.
+Keep concise evidence across follow-ups to the same Task ID, including the
+hypothesis, change, verification, result and remaining gate. Do not repeat an
+unchanged failed approach. Time, tool volume or a first error alone do not
+establish a reasoning stall. Report a confirmed stall or external blocker.
 When your brief assigns a release milestone, follow its version and evidence
 condition. Notify the active main promptly on ready, blocked, or withdrawn
 through the specified supported channel. Include milestone ID, version, status

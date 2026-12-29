@@ -8,7 +8,12 @@
 Keep modules cohesive, interfaces explicit, coupling minimal and behavior testable,
 replaceable and reusable. Define proportionate acceptance and verification first.
 Never weaken coverage, assertions or failure visibility to save time or tokens.
-Avoid unnecessary process or safeguards; preserve unrelated work. Document verified facts.
+Avoid unnecessary process; preserve unrelated work and required safeguards. Document verified facts.
+
+Stop external or privileged actions when approval is missing, stale, unreadable
+or contradictory. Verify current authority through supported controls. Tool
+availability and past success confer no authority. Continue independent work
+without bypassing approvals, expanding scope or disclosing protected material.
 
 ## Diagnostic Logs
 
@@ -34,17 +39,14 @@ Keep the route until the user changes it or the session ends.
 
 ## Rollout Efficiency
 
-Batch independent known-input operations; serialize dependencies and overlapping writes.
-On Medium/Heavy, dispatch independent workers within capacity; queue overflow and follow
-`agent_lifecycle.md` for release/reuse. Default to `fork_turns="none"` and an ordered,
-concise brief; full context requires an explicit essential-context reason and permits no
-exception to closure rules. Before relevant dispatch, use installed `runtime/task_status.py`
-once when its sources exist; share current scoped facts/gaps. Across waves collect relevant
-reports; synthesize once. Workers return compact, evidence-linked reports to the parent;
-Explorer owns bounded context discovery. For difficult or broad questions, prefer parallel
-workers (e.g., 2, 3, or more) if independent angles can improve coverage and quality. Main
-chooses roles/count per question (one may suffice); assign complementary angles on the
-same question and compare the assigned set's evidence before deciding.
+Batch independent operations. Serialize dependencies and overlapping writes.
+On Medium/Heavy, follow `agent_lifecycle.md` for capacity and reuse. Default to
+`fork_turns="none"` with an ordered brief. Full context needs an essential reason
+and preserves closure rules. Before dispatch, use installed `runtime/task_status.py`
+once when available and share scoped facts and gaps. Collect reports across
+waves and synthesize once. Explorer owns bounded discovery. For difficult or
+broad questions, prefer parallel workers (e.g., 2, 3, or more) when independent
+angles improve coverage. Main chooses the count and compares their evidence.
 
 ## Platform Paths
 
